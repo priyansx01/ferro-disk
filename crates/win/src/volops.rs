@@ -77,6 +77,30 @@ impl WinVolumes {
             ExecError::Volume(format!("Windows didn't show a volume for partition {}.", part.id))
         })
     }
+
+    fn lock_and_dismount(&mut self, part: &PlanPart, vol: &str) -> std::result::Result<(), ExecError> {
+        let h = open_volume_rw(vol).map_err(e)?;
+        // FSCTL_LOCK_VOLUME: exclusive access; fails if a program has files
+        // open on the volume. No buffers.
+        ioctl::call(h.raw(), FSCTL_LOCK_VOLUME, "FSCTL_LOCK_VOLUME", &[], &mut []).map_err(|err| {
+            ExecError::Volume(format!(
+                "Windows couldn't lock the volume on partition {} because a program is using it. Close the program and try again. ({err})",
+                part.id
+            ))
+        })?;
+        // FSCTL_DISMOUNT_VOLUME: flush and dismount; the lock stays until
+        // the handle closes. No buffers.
+        ioctl::call(
+            h.raw(),
+            FSCTL_DISMOUNT_VOLUME,
+            "FSCTL_DISMOUNT_VOLUME",
+            &[],
+            &mut [],
+        )
+        .map_err(e)?;
+        self.held.push(h);
+        Ok(())
+    }
 }
 
 fn open_volume_rw(guid: &str) -> Result<Owned> {
@@ -116,27 +140,17 @@ impl Volumes for WinVolumes {
         let Some(vol) = self.find_volume(part, false).map_err(e)? else {
             return Ok(()); // no file system Windows mounted
         };
-        let h = open_volume_rw(&vol).map_err(e)?;
-        // FSCTL_LOCK_VOLUME: exclusive access; fails if a program has files
-        // open on the volume. No buffers.
-        ioctl::call(h.raw(), FSCTL_LOCK_VOLUME, "FSCTL_LOCK_VOLUME", &[], &mut []).map_err(|err| {
-            ExecError::Volume(format!(
-                "Windows couldn't lock the volume on partition {} because a program is using it. Close the program and try again. ({err})",
-                part.id
-            ))
-        })?;
-        // FSCTL_DISMOUNT_VOLUME: flush and dismount; the lock stays until
-        // the handle closes. No buffers.
-        ioctl::call(
-            h.raw(),
-            FSCTL_DISMOUNT_VOLUME,
-            "FSCTL_DISMOUNT_VOLUME",
-            &[],
-            &mut [],
-        )
-        .map_err(e)?;
-        self.held.push(h);
-        Ok(())
+        self.lock_and_dismount(part, &vol)
+    }
+
+    fn retake_offline(&mut self, part: &PlanPart) -> std::result::Result<(), ExecError> {
+        // Windows was still adding the volume back after the table write;
+        // give it time to finish, then lock whatever is there now.
+        std::thread::sleep(Duration::from_secs(2));
+        match self.find_volume(part, true).map_err(e)? {
+            Some(vol) => self.lock_and_dismount(part, &vol),
+            None => Ok(()),
+        }
     }
 
     fn rescan(&mut self) -> std::result::Result<(), ExecError> {

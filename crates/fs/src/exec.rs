@@ -9,7 +9,7 @@
 //! reported on the next start.
 
 use ferrodisk_core::guard::{Extent, SafeWriter, WriteError};
-use ferrodisk_core::io::{BlockDevice, BlockWrite};
+use ferrodisk_core::io::{BlockDevice, BlockWrite, IoError};
 use ferrodisk_core::journal::{Journal, JournalError, State, Status, Store, TableIds};
 use ferrodisk_core::manifest::TestRng;
 use ferrodisk_core::mover::{self, MoveError};
@@ -59,6 +59,13 @@ pub trait Volumes {
     fn take_offline(&mut self, part: &PlanPart) -> Result<(), ExecError>;
     /// Makes Windows read the partition table again.
     fn rescan(&mut self) -> Result<(), ExecError>;
+    /// Windows refused a write inside `part` during a move: a volume it
+    /// created again after a table change has a file system mounted. Waits
+    /// for that volume, then locks and dismounts it like
+    /// [`Volumes::take_offline`].
+    fn retake_offline(&mut self, part: &PlanPart) -> Result<(), ExecError> {
+        self.take_offline(part)
+    }
     fn format(&mut self, part: &PlanPart) -> Result<(), ExecError>;
     fn set_label(&mut self, part: &PlanPart) -> Result<(), ExecError>;
     fn set_letter(&mut self, part: &PlanPart, old: Option<char>) -> Result<(), ExecError>;
@@ -126,6 +133,20 @@ pub fn plan_extents_for(base: &Layout, ops: &[Op]) -> Vec<Extent> {
         }
     }
     v
+}
+
+/// How many times a move locks its volume again after Windows refused a
+/// write.
+const MOVE_RETRIES: u32 = 4;
+
+/// Whether the operating system refused a write (access denied), as
+/// Windows does for sectors of a volume with a mounted file system.
+fn write_refused(e: &MoveError) -> bool {
+    let io = match e {
+        MoveError::Write(WriteError::Io(io)) | MoveError::Io(io) => io,
+        _ => return false,
+    };
+    matches!(io, IoError::Os { source, .. } if source.kind() == std::io::ErrorKind::PermissionDenied)
 }
 
 fn write_table<D: BlockWrite>(w: &mut SafeWriter<D>, t: &Table) -> Result<(), ExecError> {
@@ -504,7 +525,21 @@ fn step<D: BlockWrite, V: Volumes, S: Store>(
             }
             // 2. Copy, verify (resumes from the journal).
             if !ctx.state.copy.as_ref().is_some_and(|c| c.finished) {
-                mover::run(w, ctx.journal, ctx.state, progress, ctx.gate)?;
+                // Windows can mount the parked volume again in its own time
+                // after the table write; a write inside it is then refused
+                // before anything lands. The copy resumes from the journal
+                // like after a power cut, so lock it again and carry on.
+                let mut tries = 0;
+                loop {
+                    match mover::run(w, ctx.journal, ctx.state, progress, &mut *ctx.gate) {
+                        Err(err) if write_refused(&err) && tries < MOVE_RETRIES => {
+                            tries += 1;
+                            tracing::warn!(%err, tries, "write refused during a move; locking the volume again");
+                            vols.retake_offline(old)?;
+                        }
+                        r => break r?,
+                    }
+                }
                 // 3. Point the boot sector at the new start.
                 let patched = crate::relocate::patch_start(w, new.start, new.len)?;
                 tracing::info!(?patched, "boot sector start updated");

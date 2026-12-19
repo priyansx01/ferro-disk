@@ -5,7 +5,7 @@
 use ferrodisk_core::fault::FaultyDisk;
 use ferrodisk_core::guard::{Guard, Mode, SafeWriter};
 use ferrodisk_core::identity::DiskIdentity;
-use ferrodisk_core::io::{BlockDevice, MemDisk};
+use ferrodisk_core::io::{BlockDevice, BlockWrite, IoError, MemDisk, WriteProof};
 use ferrodisk_core::journal::{Journal, MemStore, Status};
 use ferrodisk_core::manifest::TestRng;
 use ferrodisk_core::plan::{FsType, Layout, Op, PartId, PlanPart, Style, WipeMethod, simulate};
@@ -469,6 +469,106 @@ fn move_partitions_both_ways() {
             p.id
         );
     }
+}
+
+/// Refuses the first `refusals` writes that land in `[lo, hi)` with
+/// "access denied", as Windows does while a volume there has a mounted
+/// file system.
+#[derive(Debug, Clone)]
+struct RefusingDisk {
+    inner: MemDisk,
+    lo: u64,
+    hi: u64,
+    refusals: u32,
+}
+
+impl BlockDevice for RefusingDisk {
+    fn len(&self) -> u64 {
+        self.inner.len()
+    }
+    fn logical_sector_size(&self) -> u32 {
+        self.inner.logical_sector_size()
+    }
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<(), IoError> {
+        self.inner.read_at(offset, buf)
+    }
+}
+
+impl BlockWrite for RefusingDisk {
+    fn write_at(&mut self, proof: &WriteProof, offset: u64, buf: &[u8]) -> Result<(), IoError> {
+        let end = offset + buf.len() as u64;
+        if self.refusals > 0 && offset < self.hi && end > self.lo {
+            self.refusals -= 1;
+            return Err(IoError::Os {
+                context: "write memory".into(),
+                source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+            });
+        }
+        self.inner.write_at(proof, offset, buf)
+    }
+    fn flush(&mut self, proof: &WriteProof) -> Result<(), IoError> {
+        self.inner.flush(proof)
+    }
+}
+
+fn run_refusing(
+    disk: &MemDisk,
+    q: &PendingQueue,
+    table: &PartitionTable,
+    lo: u64,
+    hi: u64,
+    refusals: u32,
+) -> (Result<Layout, ExecError>, MemDisk, FakeVolumes) {
+    let mut d = disk.clone();
+    let id = DiskIdentity::memory(&mut d).unwrap();
+    let tok = Guard::new(Mode::Normal)
+        .authorize(&id, &exec::plan_extents(q), &q.plan_id())
+        .unwrap();
+    let dev = RefusingDisk {
+        inner: d,
+        lo,
+        hi,
+        refusals,
+    };
+    let mut w = SafeWriter::open(dev, tok, &id).unwrap();
+    let mut vols = FakeVolumes::default();
+    let mut j = Journal::open(MemStore::default());
+    let r = exec::apply(q, table, &mut w, &mut vols, &mut j, &progress());
+    (r, w.finish().unwrap().inner, vols)
+}
+
+#[test]
+fn move_locks_the_volume_again_when_a_write_is_refused() {
+    let disk = data_disk(Style::Gpt, &[(1, 10, false), (20, 10, false)], 13);
+    let mut d = disk.clone();
+    let (base, table) = read_layout(&mut d);
+    let mut q = PendingQueue::new(base.clone(), 1);
+    // An overlapping move right: the first chunks written land inside the
+    // partition's old place, where the refused writes are.
+    q.push(Op::Move {
+        id: 2,
+        new_start: 24 * MIB,
+    })
+    .unwrap();
+    let (r, mut after, vols) = run_refusing(&disk, &q, &table, 20 * MIB, 34 * MIB, 2);
+    let fin = r.unwrap_or_else(|e| panic!("{e}"));
+    assert_table_matches(&mut after, &fin);
+    assert_kept(&disk, &after, &base, q.ops(), &fin);
+    // Offline before parking, after parking, and once per refused write.
+    let offline = vols.calls.iter().filter(|c| *c == "offline 2").count();
+    assert_eq!(offline, 4, "{:?}", vols.calls);
+
+    // A volume that stays locked out gives up after a few tries, with
+    // nothing written inside the old place.
+    let (r, after, vols) = run_refusing(&disk, &q, &table, 20 * MIB, 34 * MIB, 100);
+    let err = r.unwrap_err().to_string();
+    assert!(err.contains("Move partition 2"), "{err}");
+    let offline = vols.calls.iter().filter(|c| *c == "offline 2").count();
+    assert_eq!(offline, 2 + 4, "{:?}", vols.calls);
+    // The partition's data is still all at the old place.
+    let p = base.parts.iter().find(|p| p.id == 2).unwrap();
+    let (a, b) = (p.start as usize, p.end() as usize);
+    assert_eq!(&after.bytes()[a..b], &disk.bytes()[a..b]);
 }
 
 #[test]
