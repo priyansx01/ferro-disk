@@ -1,0 +1,37 @@
+[package]
+name = "ferrodisk-win"
+description = "Ferrodisk Windows back end: enumeration, IOCTLs, VHDX, elevation. The only crate with unsafe code."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ferrodisk-core.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies.windows]
+workspace = true
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_Storage_Vhd",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+]
+
+# This crate holds all of Ferrodisk's unsafe code, so it can't inherit the
+# workspace's `unsafe_code = "forbid"`. Every unsafe block must say why it is
+# sound (clippy::undocumented_unsafe_blocks is denied).
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"

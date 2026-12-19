@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: 1
+
+jobs:
+  linux:
+    name: Linux (platform-free crates)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: .github/scripts/run.sh "cargo fmt" cargo fmt --all -- --check
+      - name: Clippy
+        run: .github/scripts/run.sh "clippy (linux)" cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: .github/scripts/run.sh "test (linux)" cargo test --workspace
+      - name: Release build with physical writes compiles
+        run: .github/scripts/run.sh "release physical-writes" cargo test -p ferrodisk-core --release --features physical-writes --lib
+
+  windows:
+    name: Windows build, clippy, tests
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: .github/scripts/run.sh "build (windows)" cargo build --workspace --all-targets
+      - name: Clippy
+        run: .github/scripts/run.sh "clippy (windows)" cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: .github/scripts/run.sh "test (windows)" cargo test --workspace
+
+  vhdx:
+    name: VHDX integration (Windows, elevated)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Clean harness
+        run: cargo xtask vhdx cleanup
+      - name: VHDX integration tests
+        run: .github/scripts/run.sh "vhdx tests" cargo test -p ferrodisk-tests --test vhdx -- --ignored --test-threads=1
+      - name: Harness roundtrip (1 GiB, 1000 files)
+        run: .github/scripts/run.sh "vhdx roundtrip" cargo xtask vhdx roundtrip --size 1GiB --files 1000 --budget 256MiB
+      - name: Clean harness
+        if: always()
+        run: cargo xtask vhdx cleanup

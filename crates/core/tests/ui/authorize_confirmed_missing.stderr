@@ -1,0 +1,5 @@
+error[E0599]: no method named `authorize_confirmed` found for struct `Guard` in the current scope
+ --> tests/ui/authorize_confirmed_missing.rs:6:15
+  |
+6 |     let _ = g.authorize_confirmed(id, "model", &[], "plan");
+  |               ^^^^^^^^^^^^^^^^^^^ method not found in `Guard`

@@ -1,0 +1,12 @@
+[package]
+name = "ferrodisk-health"
+description = "Ferrodisk SMART, surface test, benchmark, secure erase"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
