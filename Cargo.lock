@@ -1440,6 +1440,7 @@ dependencies = [
  "ferrodisk-fs",
  "ferrodisk-health",
  "ferrodisk-pt",
+ "ferrodisk-tools",
  "ferrodisk-win",
  "serde_json",
  "tempfile",
