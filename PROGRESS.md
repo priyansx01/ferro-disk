@@ -29,7 +29,7 @@ Notes:
 - [x] Platform-free inventory: partition roles, file systems from boot sectors (FAT32, NTFS, exFAT checked against real mkfs images), used space, free gaps, plain-language notes
 - [~] Detection flags: BitLocker locked/unlocked, dynamic, Storage Spaces, USB bridge, RAID, hibernation and Fast Startup (via `hiberfil.sys`), system disk, boot disk (rules tested on images; the Windows side runs in CI)
 - [~] Device-change refresh (`CM_Register_Notification`)
-- [~] GPUI main window: top bar (Apply/Discard/Undo shown, disabled), sidebar, disk cards with to-scale maps and used-space bars, properties panel, read-only banner, administrator manifest. Compiles and passes clippy for Windows; not yet looked at on a screen
+- [~] GPUI main window: top bar (Apply/Discard/Undo shown, disabled), sidebar, disk cards with to-scale maps and used-space bars, properties panel, read-only banner; asks for administrator rights at start (UAC) because GPUI's own manifest rules out a `requireAdministrator` one. Compiles and passes clippy for Windows; not yet looked at on a screen
 - [x] `ferrodisk list` and `ferrodisk list --json`; `--image` reads a disk image on any OS
 - Exit: matches Disk Management on two real machines with zero writes. **Partly met:** the CI test `inventory_matches_get_partition` compares every partition's offset and size with Windows' `Get-Partition` on the runner. Checking it against Disk Management on two of your own PCs, and looking at the window, is still to do.
 

@@ -3,6 +3,16 @@
 
 #[cfg(windows)]
 fn main() {
+    // Reading raw disks needs administrator rights. Ask for them by starting
+    // again elevated; if the user says no, the window explains why the list
+    // is empty.
+    let elevated = ferrodisk_win::elevation::is_elevated().unwrap_or(false);
+    if !elevated
+        && std::env::var_os("FERRODISK_NO_ELEVATE").is_none()
+        && ferrodisk_win::elevation::relaunch_elevated()
+    {
+        return;
+    }
     ferrodisk_gui::app::run();
 }
 

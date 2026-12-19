@@ -18,8 +18,5 @@ ferrodisk-win.workspace = true
 gpui = "=0.3.0"
 gpui_platform = "=0.3.0"
 
-[build-dependencies]
-embed-manifest = "1.5.1"
-
 [lints]
 workspace = true
