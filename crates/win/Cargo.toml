@@ -12,6 +12,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+ferrodisk-clone = { path = "../clone" }
 ferrodisk-fs.workspace = true
 ferrodisk-pt.workspace = true
 
