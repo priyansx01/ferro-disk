@@ -480,7 +480,11 @@ fn step<D: BlockWrite, V: Volumes, S: Store>(
             let old = before.part(*id).expect("planned");
             let new = after.part(*id).expect("planned");
             let resuming = ctx.state.copy.is_some();
-            if !resuming {
+            if resuming {
+                // After a restart nothing should have mounted a parked
+                // partition, but make sure.
+                vols.take_offline(old)?;
+            } else {
                 // 1. Offline, and "parked" under a type Windows won't
                 //    mount, so a crash mid-move can't let anything write to
                 //    a half-moved volume.
@@ -491,6 +495,10 @@ fn step<D: BlockWrite, V: Volumes, S: Store>(
                 }
                 write_table(w, &layout::build(&parked, table_before)?)?;
                 vols.rescan()?;
+                // Windows removes the old volume in its own time; if it is
+                // still there, lock and dismount it again (and keep it so)
+                // so the copy can write.
+                vols.take_offline(old)?;
                 ctx.state.copy = Some(mover::new_copy(old.start, new.start, old.len, mover::CHUNK));
                 ctx.journal.record(ctx.state)?;
             }
