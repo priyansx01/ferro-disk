@@ -9,12 +9,17 @@
 //!   to prove that an operation kept every byte.
 //! * [`units`] — byte sizes, alignment and parsing of sizes like `500GiB`.
 
+pub mod deps;
 pub mod fault;
 pub mod guard;
 pub mod identity;
 pub mod io;
+pub mod journal;
 pub mod manifest;
 pub mod model;
+pub mod plan;
+pub mod progress;
+pub mod queue;
 pub mod text;
 pub mod timebox;
 pub mod units;

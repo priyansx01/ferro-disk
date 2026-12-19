@@ -12,6 +12,7 @@ publish.workspace = true
 ferrodisk-core.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
+ferrodisk-fs.workspace = true
 serde_json.workspace = true
 ferrodisk-pt.workspace = true
 ferrodisk-win.workspace = true

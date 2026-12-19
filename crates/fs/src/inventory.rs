@@ -96,6 +96,10 @@ pub fn describe(dev: &mut impl BlockDevice, os: &OsDisk) -> DiskInfo {
         let boot = probe_device(dev, p.start).ok();
         let fs_kind = boot.as_ref().map_or(FsKind::Unknown, |b| b.kind);
         let vol = os.volumes.iter().find(|v| v.offset == p.start);
+        let uid = match &p.kind {
+            PartitionKind::Gpt { unique_guid, .. } => unique_guid.to_string(),
+            PartitionKind::Mbr { .. } => String::new(),
+        };
         let (type_id, name, role, hidden, active, logical) = match &p.kind {
             PartitionKind::Gpt {
                 type_guid,
@@ -164,8 +168,11 @@ pub fn describe(dev: &mut impl BlockDevice, os: &OsDisk) -> DiskInfo {
             BitLocker::None
         };
         let hibernated = vol.is_some_and(|v| v.hibernated);
+        // Windows' own name for a mounted file system wins; the boot
+        // sector is used for everything Windows doesn't mount.
         let fs = match (fs_kind, vol) {
             (FsKind::BitLocker, Some(v)) if !v.fs.is_empty() => format!("{} (BitLocker)", v.fs),
+            (_, Some(v)) if !v.fs.is_empty() && !v.fs.eq_ignore_ascii_case("RAW") => v.fs.clone(),
             (k, _) => k.name().to_string(),
         };
         let label = vol
@@ -181,6 +188,7 @@ pub fn describe(dev: &mut impl BlockDevice, os: &OsDisk) -> DiskInfo {
             type_name: p.type_name().to_string(),
             type_id,
             name,
+            uid,
             fs,
             label,
             mounts: vol.map(|v| v.mounts.clone()).unwrap_or_default(),

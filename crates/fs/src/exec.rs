@@ -1,0 +1,310 @@
+//! Applies a pending queue to a disk.
+//!
+//! Raw writes (partition tables, wipes, clearing old signatures) go through
+//! the `SafeWriter` the caller opened with a token covering
+//! [`plan_extents`]. File-system work (format, label, letter, shrink,
+//! extend) goes through the [`Volumes`] trait, which the Windows back end
+//! implements with Windows' own file-system calls. Every operation is
+//! journalled before it starts and after it ends, so an interrupted Apply is
+//! reported on the next start.
+
+use ferrodisk_core::guard::{Extent, SafeWriter, WriteError};
+use ferrodisk_core::io::{BlockDevice, BlockWrite};
+use ferrodisk_core::journal::{Journal, JournalError, State, Status, Store};
+use ferrodisk_core::manifest::TestRng;
+use ferrodisk_core::plan::{ALIGN, FsType, Layout, Op, PlanPart, WipeMethod};
+use ferrodisk_core::progress::Progress;
+use ferrodisk_core::queue::PendingQueue;
+use ferrodisk_core::units::MIB;
+use ferrodisk_pt::PartitionTable;
+use ferrodisk_pt::layout::{self, LayoutError, Table};
+use std::sync::Mutex;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ExecError {
+    #[error(transparent)]
+    Write(#[from] WriteError),
+    #[error(transparent)]
+    Io(#[from] ferrodisk_core::io::IoError),
+    #[error(transparent)]
+    Layout(#[from] LayoutError),
+    #[error(transparent)]
+    Gpt(#[from] ferrodisk_pt::gpt::GptError),
+    #[error(transparent)]
+    Mbr(#[from] ferrodisk_pt::mbr::MbrError),
+    #[error(transparent)]
+    Journal(#[from] JournalError),
+    #[error("{0}")]
+    Volume(String),
+    #[error("Operation {index} ({what}) failed: {source}")]
+    Step {
+        index: usize,
+        what: String,
+        #[source]
+        source: Box<ExecError>,
+    },
+}
+
+/// File-system work done by the operating system.
+pub trait Volumes {
+    /// Locks and dismounts the volume on `part` so nothing else uses it
+    /// while it is deleted, wiped or formatted.
+    fn take_offline(&mut self, part: &PlanPart) -> Result<(), ExecError>;
+    /// Makes Windows read the partition table again.
+    fn rescan(&mut self) -> Result<(), ExecError>;
+    fn format(&mut self, part: &PlanPart) -> Result<(), ExecError>;
+    fn set_label(&mut self, part: &PlanPart) -> Result<(), ExecError>;
+    fn set_letter(&mut self, part: &PlanPart, old: Option<char>) -> Result<(), ExecError>;
+    /// Shrinks the file system to `new_len` bytes before the partition
+    /// shrinks.
+    fn shrink_fs(&mut self, part: &PlanPart, new_len: u64) -> Result<(), ExecError>;
+    /// Grows the file system to fill its partition after it grew.
+    fn extend_fs(&mut self, part: &PlanPart) -> Result<(), ExecError>;
+    /// Called once at the end of an Apply: every partition in `l` that has
+    /// a letter gets it back if a table rewrite lost it.
+    fn ensure_letters(&mut self, _l: &Layout) -> Result<(), ExecError> {
+        Ok(())
+    }
+}
+
+/// Byte ranges an Apply of `q` may write directly: both table areas, the
+/// EBR sector before every logical partition, the first MiB of every new
+/// partition (to clear old signatures), and everything a wipe covers.
+pub fn plan_extents(q: &PendingQueue) -> Vec<Extent> {
+    let size = q.base().size;
+    let mut v = vec![
+        Extent::new(0, ALIGN.min(size)),
+        Extent::new(size.saturating_sub(ALIGN), ALIGN.min(size)),
+    ];
+    let mut states = vec![q.base().clone()];
+    let mut cur = q.base().clone();
+    for op in q.ops() {
+        cur = ferrodisk_core::plan::simulate(&cur, op).expect("queued ops simulate");
+        states.push(cur.clone());
+    }
+    for (i, op) in q.ops().iter().enumerate() {
+        let (before, after) = (&states[i], &states[i + 1]);
+        for p in &after.parts {
+            if p.logical {
+                v.push(Extent::new(p.start - ALIGN, ALIGN));
+            }
+        }
+        match op {
+            Op::Create { .. } => {
+                if let Some(p) = after.parts.iter().max_by_key(|p| p.id) {
+                    v.push(Extent::new(p.start, ALIGN.min(p.len)));
+                }
+            }
+            Op::Wipe { id: Some(id), .. } => {
+                if let Ok(p) = before.part(*id) {
+                    v.push(Extent::new(p.start, p.len));
+                }
+            }
+            Op::Wipe { id: None, .. } => v.push(Extent::new(0, size)),
+            _ => {}
+        }
+    }
+    v
+}
+
+fn write_table<D: BlockWrite>(w: &mut SafeWriter<D>, t: &Table) -> Result<(), ExecError> {
+    match t {
+        Table::Gpt(g) => g.write(w)?,
+        Table::Mbr(m) => m.write(w)?,
+        Table::None => {}
+    }
+    Ok(())
+}
+
+/// Writes `pattern` passes over `[start, start + len)`.
+fn wipe<D: BlockWrite>(
+    w: &mut SafeWriter<D>,
+    start: u64,
+    len: u64,
+    method: WipeMethod,
+    progress: &Mutex<Progress>,
+) -> Result<(), ExecError> {
+    let chunk = 4 * MIB;
+    let mut buf = vec![0u8; chunk as usize];
+    let passes = method.passes();
+    let mut rng = TestRng::new(start ^ len);
+    if let Ok(mut p) = progress.lock() {
+        p.start_phase(1, len * passes as u64);
+    }
+    for pass in 0..passes {
+        let mut pos = 0;
+        while pos < len {
+            let n = (len - pos).min(chunk) as usize;
+            match (method, pass) {
+                (WipeMethod::Zero, _) | (WipeMethod::Dod3, 0) => buf[..n].fill(0),
+                (WipeMethod::Dod3, 1) => buf[..n].fill(0xFF),
+                _ => rng.fill(&mut buf[..n]),
+            }
+            w.write_at(start + pos, &buf[..n])?;
+            pos += n as u64;
+            if let Ok(mut p) = progress.lock() {
+                p.advance(n as u64);
+            }
+        }
+        w.flush()?;
+    }
+    Ok(())
+}
+
+/// Runs every queued operation in order. Returns the final layout.
+///
+/// The caller has already checked the queue is fresh (`check_fresh`) and
+/// opened `w` with a token for [`plan_extents`].
+pub fn apply<D: BlockWrite, V: Volumes, S: Store>(
+    q: &PendingQueue,
+    original: &PartitionTable,
+    w: &mut SafeWriter<D>,
+    vols: &mut V,
+    journal: &mut Journal<S>,
+    progress: &Mutex<Progress>,
+) -> Result<Layout, ExecError> {
+    let plan_id = q.plan_id();
+    let mut state = State {
+        plan_id: plan_id.clone(),
+        disk: w.token().identity().device_path.clone(),
+        ops: q.ops().to_vec(),
+        op_index: 0,
+        status: Status::Running,
+        copy: None,
+    };
+    let mut cur = q.base().clone();
+    let mut table_before = original.clone();
+    for (i, op) in q.ops().iter().enumerate() {
+        state.op_index = i;
+        state.status = Status::Running;
+        journal.record(&state)?;
+        if let Ok(mut p) = progress.lock() {
+            p.start_phase(0, q.len() as u64);
+            p.set_done(i as u64);
+        }
+        let next = ferrodisk_core::plan::simulate(&cur, op).expect("queued ops simulate");
+        tracing::info!(plan = %plan_id, index = i, op = %op.describe(), "applying");
+        step(op, &cur, &next, &table_before, w, vols, progress).map_err(|e| ExecError::Step {
+            index: i + 1,
+            what: op.describe(),
+            source: Box::new(e),
+        })?;
+        // Later table writes keep slots and EBRs relative to what is on the
+        // disk now.
+        table_before = match layout::build(&next, &table_before)? {
+            Table::Gpt(g) => PartitionTable::Gpt(ferrodisk_pt::gpt::GptReport {
+                gpt: g,
+                primary: None,
+                backup: None,
+                warnings: vec![],
+            }),
+            Table::Mbr(m) => PartitionTable::Mbr(m),
+            Table::None => PartitionTable::None,
+        };
+        cur = next;
+    }
+    vols.ensure_letters(&cur)?;
+    state.status = Status::Finished;
+    state.op_index = q.len();
+    journal.record(&state)?;
+    Ok(cur)
+}
+
+fn step<D: BlockWrite, V: Volumes>(
+    op: &Op,
+    before: &Layout,
+    after: &Layout,
+    table_before: &PartitionTable,
+    w: &mut SafeWriter<D>,
+    vols: &mut V,
+    progress: &Mutex<Progress>,
+) -> Result<(), ExecError> {
+    let table = || layout::build(after, table_before);
+    match op {
+        Op::Initialize { .. } => {
+            write_table(w, &table()?)?;
+            vols.rescan()?;
+        }
+        Op::Create { .. } => {
+            let p = after
+                .parts
+                .iter()
+                .max_by_key(|p| p.id)
+                .expect("created partition");
+            // Clear whatever an old file system left at the start, so it
+            // can't reappear as a ghost volume.
+            let first = vec![0u8; ALIGN.min(p.len) as usize];
+            w.write_at(p.start, &first)?;
+            w.flush()?;
+            write_table(w, &table()?)?;
+            vols.rescan()?;
+            if matches!(p.fs, FsType::Ntfs | FsType::Fat32 | FsType::ExFat) {
+                vols.format(p)?;
+            }
+            if p.letter.is_some() {
+                vols.set_letter(p, None)?;
+            }
+        }
+        Op::Delete { id } => {
+            vols.take_offline(before.part(*id).expect("planned"))?;
+            write_table(w, &table()?)?;
+            vols.rescan()?;
+        }
+        Op::Format { id, .. } => {
+            let p = after.part(*id).expect("planned");
+            vols.take_offline(p)?;
+            if before.part(*id).map(|b| b.ptype != p.ptype).unwrap_or(false) {
+                write_table(w, &table()?)?;
+                vols.rescan()?;
+            }
+            vols.format(p)?;
+        }
+        Op::SetLabel { id, .. } => vols.set_label(after.part(*id).expect("planned"))?,
+        Op::SetLetter { id, .. } => {
+            let old = before.part(*id).ok().and_then(|p| p.letter);
+            vols.set_letter(after.part(*id).expect("planned"), old)?;
+        }
+        Op::Resize { id, new_len } => {
+            let old = before.part(*id).expect("planned");
+            let new = after.part(*id).expect("planned");
+            // The file system shrinks first, while mounted. The volume is
+            // then dismounted while its partition entry changes, so Windows
+            // picks up the new size when it mounts it again; only then does
+            // the file system grow into the space.
+            if *new_len < old.len {
+                if old.fs != FsType::Raw {
+                    vols.shrink_fs(old, *new_len)?;
+                }
+                vols.take_offline(old)?;
+                write_table(w, &table()?)?;
+                vols.rescan()?;
+            } else if *new_len > old.len {
+                vols.take_offline(old)?;
+                write_table(w, &table()?)?;
+                vols.rescan()?;
+                if new.fs != FsType::Raw {
+                    vols.extend_fs(new)?;
+                }
+            }
+        }
+        Op::Wipe { id: Some(id), method } => {
+            let p = before.part(*id).expect("planned");
+            vols.take_offline(p)?;
+            wipe(w, p.start, p.len, *method, progress)?;
+            vols.rescan()?;
+        }
+        Op::Wipe { id: None, method } => {
+            for p in &before.parts {
+                vols.take_offline(p)?;
+            }
+            let len = w.len();
+            wipe(w, 0, len, *method, progress)?;
+            vols.rescan()?;
+        }
+        Op::SetHidden { .. } | Op::SetActive { .. } | Op::SetType { .. } => {
+            write_table(w, &table()?)?;
+            vols.rescan()?;
+        }
+    }
+    Ok(())
+}

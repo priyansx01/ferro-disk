@@ -9,6 +9,8 @@
 pub mod bus;
 
 #[cfg(windows)]
+pub mod deps;
+#[cfg(windows)]
 pub mod devwatch;
 #[cfg(windows)]
 pub mod elevation;
@@ -24,6 +26,8 @@ pub mod query;
 pub mod raw;
 #[cfg(windows)]
 pub mod vhdx;
+#[cfg(windows)]
+pub mod volops;
 #[cfg(windows)]
 pub mod volumes;
 #[cfg(windows)]

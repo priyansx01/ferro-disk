@@ -197,6 +197,7 @@ mod tests {
             type_name: "Basic data".into(),
             type_id: String::new(),
             name: String::new(),
+            uid: String::new(),
             fs: fs.into(),
             label: String::new(),
             mounts: if n == 3 { vec!["C:\\".into()] } else { vec![] },

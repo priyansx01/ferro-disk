@@ -9,7 +9,13 @@ log="$(mktemp)"
 "$@" 2>&1 | tee "$log"
 status=${PIPESTATUS[0]}
 if [ "$status" -ne 0 ]; then
-  body="$(grep -E -v '^\s+(Compiling|Checking|Downloaded|Downloading|Fresh) ' "$log" | tail -n 60)"
+  # Every panic with the lines after it (backtrace frames dropped), then
+  # the end of the log.
+  panics="$(grep -E -A10 'panicked at' "$log" | grep -E -v '^\s+([0-9]+: |at )' | head -n 150)"
+  tail="$(grep -E -v '^\s+(Compiling|Checking|Downloaded|Downloading|Fresh) |^\s+([0-9]+: |at )' "$log" | tail -n 30)"
+  body="${panics}
+----
+${tail}"
   body="${body//'%'/'%25'}"
   body="${body//$'\r'/'%0D'}"
   body="${body//$'\n'/'%0A'}"

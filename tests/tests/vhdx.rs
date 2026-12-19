@@ -244,3 +244,23 @@ fn inventory_matches_get_partition() {
     ours.sort();
     assert_eq!(ours, windows);
 }
+
+#[test]
+#[ignore = "needs a Windows session"]
+fn dependency_scan_reads_this_pc() {
+    // On any Windows machine, the Windows folder's drive is referenced by
+    // PATH and by services.
+    let refs = ferrodisk_win::deps::gather();
+    let sys = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+    let letter = sys.chars().next().unwrap();
+    let hit = ferrodisk_core::deps::affected(&refs, letter);
+    assert!(
+        hit.iter()
+            .any(|r| r.kind == ferrodisk_core::deps::Kind::PathEntry),
+        "{hit:?}"
+    );
+    assert!(
+        hit.iter().any(|r| r.kind == ferrodisk_core::deps::Kind::Service),
+        "{hit:?}"
+    );
+}

@@ -1308,6 +1308,8 @@ dependencies = [
  "ferrodisk-pt",
  "proptest",
  "serde",
+ "thiserror",
+ "tracing",
 ]
 
 [[package]]
@@ -1349,6 +1351,7 @@ name = "ferrodisk-tests"
 version = "0.1.0"
 dependencies = [
  "ferrodisk-core",
+ "ferrodisk-fs",
  "ferrodisk-pt",
  "ferrodisk-win",
  "serde_json",
