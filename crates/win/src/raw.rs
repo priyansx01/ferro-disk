@@ -173,6 +173,11 @@ impl RawDisk {
         &self.path
     }
 
+    /// Treats the device as `len` bytes long (never longer than it says).
+    pub(crate) fn limit_len(&mut self, len: u64) {
+        self.len = self.len.min(len);
+    }
+
     /// Tells Windows to re-read the partition table
     /// (IOCTL_DISK_UPDATE_PROPERTIES; no buffers).
     pub fn update_properties(&self) -> Result<()> {

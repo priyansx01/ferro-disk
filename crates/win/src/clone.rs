@@ -46,7 +46,18 @@ impl WinSources {
                 continue;
             };
             let snap = vss::create(&v.guid_path)?;
-            let dev = RawDisk::open_volume_device(&snap.device, sector)?;
+            let mut dev = RawDisk::open_volume_device(&snap.device, sector)?;
+            // A shadow copy reads only as far as its file system reaches;
+            // the rest of the partition (NTFS's backup boot sector) comes
+            // from the disk. Its reported length can be longer.
+            let mut boot = vec![0u8; sector.max(512) as usize];
+            if dev.read_at(0, &mut boot).is_ok() && &boot[3..11] == b"NTFS    " {
+                let bps = u16::from_le_bytes([boot[11], boot[12]]) as u64;
+                let sectors = u64::from_le_bytes(boot[40..48].try_into().expect("8 bytes"));
+                if bps > 0 {
+                    dev.limit_len(sectors * bps);
+                }
+            }
             tracing::info!(part = p.id, device = %snap.device, "shadow copy made");
             snaps.insert(p.id, (snap, dev));
         }
