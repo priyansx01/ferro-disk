@@ -162,29 +162,29 @@ fn disk_is_found_by_identity_not_number() {
     other.serial = "USB-STICK".into();
     // WinPE lists the USB stick first.
     assert_eq!(
-        agent::find_disk(&job, &[other.clone(), mine.clone()], None),
+        agent::find_disk(&job, &[other.clone(), mine.clone()], None, None),
         Ok(Start::Fresh(1))
     );
     assert!(
-        agent::find_disk(&job, &[other.clone()], None)
+        agent::find_disk(&job, &[other.clone()], None, None)
             .unwrap_err()
             .to_string()
             .contains("isn't connected")
     );
     assert!(matches!(
-        agent::find_disk(&job, &[mine.clone(), mine.clone()], None),
+        agent::find_disk(&job, &[mine.clone(), mine.clone()], None, None),
         Err(FindError::Ambiguous(2))
     ));
     let mut changed = mine.clone();
     changed.table_fingerprint = "different".into();
     assert_eq!(
-        agent::find_disk(&job, &[changed.clone()], None),
+        agent::find_disk(&job, &[changed.clone()], None, None),
         Err(FindError::Changed)
     );
     // ...unless this job already started on it.
     let pid = agent::plan_id(&job).unwrap();
     assert_eq!(
-        agent::find_disk(&job, &[changed], Some(&pid)),
+        agent::find_disk(&job, &[changed], Some(&pid), None),
         Ok(Start::Resume(0))
     );
 }
@@ -205,7 +205,7 @@ fn queued_move_of_the_system_partition_survives_a_forced_power_off() {
     // First start of the agent: the power goes after 6 writes.
     {
         let id = system_identity(&mut d);
-        let start = agent::find_disk(&job, std::slice::from_ref(&id), None).unwrap();
+        let start = agent::find_disk(&job, std::slice::from_ref(&id), None, None).unwrap();
         assert_eq!(start, Start::Fresh(0));
         let table = read_table(&mut d).unwrap();
         let mut w = writer(FaultyDisk::new(d, 6, true), &id, &job);
@@ -226,7 +226,7 @@ fn queued_move_of_the_system_partition_survives_a_forced_power_off() {
     let id = system_identity(&mut d);
     let mut j = Journal::open(&mut store);
     let running = exec::interrupted(&mut j).map(|s| s.plan_id);
-    let start = agent::find_disk(&job, std::slice::from_ref(&id), running.as_deref()).unwrap();
+    let start = agent::find_disk(&job, std::slice::from_ref(&id), running.as_deref(), None).unwrap();
     assert_eq!(start, Start::Resume(0));
     let table = read_table(&mut d).ok();
     let mut w = writer(d, &id, &job);
@@ -251,4 +251,33 @@ fn queued_move_of_the_system_partition_survives_a_forced_power_off() {
         "moved data matches"
     );
     assert!(out.log.iter().any(|l| l.contains("Carrying on")));
+    // A power cut after it finished, before Windows started: the next
+    // start sees the job done and changes nothing, though the table now
+    // differs from the one the job was made for.
+    let id = system_identity(&mut d);
+    assert_eq!(exec::interrupted(&mut j).map(|s| s.plan_id), None);
+    let finished = agent::finished_plan(&mut j);
+    assert_eq!(
+        agent::find_disk(&job, std::slice::from_ref(&id), None, None),
+        Err(agent::FindError::Changed)
+    );
+    let start = agent::find_disk(&job, std::slice::from_ref(&id), None, finished.as_deref()).unwrap();
+    assert_eq!(start, Start::Done(0));
+    let before = d.bytes().to_vec();
+    let table = read_table(&mut d).ok();
+    let mut w = writer(d, &id, &job);
+    let out = agent::run(
+        &job,
+        start,
+        table.as_ref(),
+        &mut w,
+        &mut NoVolumes,
+        &mut j,
+        std::io::sink(),
+    );
+    assert!(out.ok, "{out:?}");
+    assert!(
+        w.finish().unwrap().bytes() == before.as_slice(),
+        "a finished job changed the disk"
+    );
 }

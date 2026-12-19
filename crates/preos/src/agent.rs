@@ -4,7 +4,9 @@
 //! it finds the job's disk by model, serial, size and sector size, and
 //! requires exactly one match. A disk whose partition table changed since
 //! the job was made is refused, unless the journal shows this job already
-//! started on it (a power cut in WinPE), in which case the job resumes.
+//! started on it (a power cut in WinPE), in which case the job resumes, or
+//! already finished on it (a power cut before Windows started again), in
+//! which case nothing more is done.
 
 use crate::job::Job;
 use crate::text;
@@ -41,6 +43,17 @@ pub enum FindError {
 pub enum Start {
     Fresh(usize),
     Resume(usize),
+    /// The journal shows the job finished; nothing to do.
+    Done(usize),
+}
+
+impl Start {
+    /// The index of the disk the job is for.
+    pub fn disk(self) -> usize {
+        match self {
+            Start::Fresh(i) | Start::Resume(i) | Start::Done(i) => i,
+        }
+    }
 }
 
 /// The job's plan id (what the journal records).
@@ -57,8 +70,14 @@ fn queue(job: &Job) -> Result<PendingQueue, ferrodisk_core::plan::PlanError> {
 }
 
 /// Picks the job's disk among `disks`. `journal_plan` is the plan id of an
-/// unfinished Apply in the agent's journal, if there is one.
-pub fn find_disk(job: &Job, disks: &[DiskIdentity], journal_plan: Option<&str>) -> Result<Start, FindError> {
+/// unfinished Apply in the agent's journal, if there is one, and
+/// `finished_plan` the plan id of the newest Apply it shows finished.
+pub fn find_disk(
+    job: &Job,
+    disks: &[DiskIdentity],
+    journal_plan: Option<&str>,
+    finished_plan: Option<&str>,
+) -> Result<Start, FindError> {
     let matches: Vec<usize> = (0..disks.len())
         .filter(|&i| job.disk.same_disk(&disks[i]))
         .collect();
@@ -72,8 +91,12 @@ pub fn find_disk(job: &Job, disks: &[DiskIdentity], journal_plan: Option<&str>) 
         [i] => *i,
         many => return Err(FindError::Ambiguous(many.len())),
     };
-    let started = plan_id(job).ok().as_deref() == journal_plan && journal_plan.is_some();
-    if started {
+    let pid = plan_id(job).ok();
+    let started = journal_plan.is_some() && pid.as_deref() == journal_plan;
+    let finished = finished_plan.is_some() && pid.as_deref() == finished_plan;
+    if finished && !started {
+        Ok(Start::Done(i))
+    } else if started {
         Ok(Start::Resume(i))
     } else if disks[i].table_fingerprint == job.disk.table_fingerprint {
         Ok(Start::Fresh(i))
@@ -139,6 +162,15 @@ pub fn run<D: BlockWrite, V: Volumes, S: Store>(
             log.push("Carrying on from where the last start stopped.".into());
             exec::resume(table, w, vols, journal, &progress)
         }
+        Start::Done(_) => {
+            log.push("The journal shows this job already finished on this disk.".into());
+            drop(ticker);
+            return Outcome {
+                ok: true,
+                message: "Done. The job had already finished; Windows will start next.".into(),
+                log,
+            };
+        }
     };
     drop(ticker);
     match r {
@@ -161,4 +193,12 @@ pub fn run<D: BlockWrite, V: Volumes, S: Store>(
             }
         }
     }
+}
+
+/// The plan id of the newest Apply the journal shows finished.
+pub fn finished_plan<S: Store>(journal: &mut Journal<S>) -> Option<String> {
+    journal
+        .latest()
+        .filter(|s| s.status == ferrodisk_core::journal::Status::Finished)
+        .map(|s| s.plan_id)
 }

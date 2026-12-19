@@ -22,7 +22,7 @@ mod windows_main {
     use ferrodisk_core::guard::{Guard, Mode, SafeWriter};
     use ferrodisk_core::journal::{FileStore, Journal};
     use ferrodisk_fs::exec;
-    use ferrodisk_preos::agent::{self, Outcome, Start};
+    use ferrodisk_preos::agent::{self, Outcome};
     use ferrodisk_preos::job::Job;
     use ferrodisk_pt::read_table;
     use ferrodisk_win::raw::RawDisk;
@@ -65,6 +65,7 @@ mod windows_main {
             Err(e) => return fail(&result, format!("The journal couldn't be opened: {e}")),
         };
         let running = exec::interrupted(&mut j).map(|s| s.plan_id);
+        let finished = agent::finished_plan(&mut j);
         // Every disk, identified afresh (numbers differ in WinPE).
         let snap = inventory::snapshot(1);
         let reports: Vec<_> = snap
@@ -73,11 +74,11 @@ mod windows_main {
             .filter_map(|d| query::identify(&d.path).ok())
             .collect();
         let ids: Vec<_> = reports.iter().map(|r| r.identity.clone()).collect();
-        let start = match agent::find_disk(&job, &ids, running.as_deref()) {
+        let start = match agent::find_disk(&job, &ids, running.as_deref(), finished.as_deref()) {
             Ok(s) => s,
             Err(e) => return fail(&result, e.to_string()),
         };
-        let (Start::Fresh(i) | Start::Resume(i)) = start;
+        let i = start.disk();
         let rep = &reports[i];
         let Ok(plan) = agent::plan_id(&job) else {
             return fail(&result, "The plan in the job is no longer valid.".into());
