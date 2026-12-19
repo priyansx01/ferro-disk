@@ -76,7 +76,7 @@ Notes:
 ## Phase 4: clone and Migrate OS
 - [x] Pre-mortem added to FAILURE-MODES.md (P4-1 to P4-13)
 - [x] `ferrodisk-clone`: used-block map (NTFS `$Bitmap` via the `ntfs` crate, FAT32 FAT, anything else whole), copy with BLAKE3 read-back check, new disk and partition IDs, MBR boot code kept, last NTFS partition grown on a larger target; checked on mkntfs and mkfs.vfat images
-- [~] Windows: VSS shadow copies (through WMI's `Win32_ShadowCopy`) as live sources, offline and live clone of a two-volume VHDX onto a larger VHDX with hashes, chkdsk and both disks online (`vhdx_clone`, in the `vhdx` CI job)
+- [x] Windows: VSS shadow copies (through WMI's `Win32_ShadowCopy`) as live sources, offline and live clone of a two-volume VHDX onto a larger VHDX with hashes, chkdsk and both disks online (`vhdx_clone`, passes in the `vhdx` CI job)
 - [~] MountedDevices fix in the clone's offline SYSTEM hive (tested on a stand-in hive in CI); `bcdboot` and one-time boot order commands built but not run (they'd touch the runner's own boot setup)
 - [ ] Smaller target with per-partition shrink (refused for now, with what to shrink first)
 - [ ] Sector-by-sector mode, final delta sync after a live clone, BitLocker suspend, recovery partition move with `reagentc`
