@@ -4,7 +4,7 @@ Each phase ends with `cargo build`, `cargo clippy -- -D warnings` and `cargo tes
 
 Legend: **[x]** built and tested (tests pass on Linux, or in Windows CI where noted). **[~]** built and compiles for Windows, but not yet seen working on real Windows. **[ ]** not started.
 
-**Current phase:** all phases started; Phases 0-3 built and tested, 4-9 partly built. See notes under each phase, and the "Not met" exit criteria.
+**Current phase:** all ten phases have a PR and pass Windows CI (build, clippy, tests and the VHDX jobs). Phases 0-3 are built and tested; 4-9 are partly built, mostly because the window is still read-only and some checks need a real PC or a Hyper-V VM. See notes under each phase, and the "Not met" exit criteria.
 
 ## Phase 0: workspace, safety guard, VHDX harness
 - [x] Pre-mortem written and added to FAILURE-MODES.md (P0-1 to P0-13)
