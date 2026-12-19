@@ -1355,6 +1355,7 @@ dependencies = [
  "ferrodisk-pt",
  "ferrodisk-win",
  "serde_json",
+ "tempfile",
  "xtask",
 ]
 

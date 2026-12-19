@@ -7,14 +7,15 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+ferrodisk-core.workspace = true
+ferrodisk-fs.workspace = true
+ferrodisk-pt.workspace = true
 
 [dev-dependencies]
-ferrodisk-core.workspace = true
+tempfile.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
-ferrodisk-fs.workspace = true
 serde_json.workspace = true
-ferrodisk-pt.workspace = true
 ferrodisk-win.workspace = true
 xtask = { path = "../xtask" }
 

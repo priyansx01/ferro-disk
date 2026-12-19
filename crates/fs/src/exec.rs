@@ -12,7 +12,8 @@ use ferrodisk_core::guard::{Extent, SafeWriter, WriteError};
 use ferrodisk_core::io::{BlockDevice, BlockWrite};
 use ferrodisk_core::journal::{Journal, JournalError, State, Status, Store};
 use ferrodisk_core::manifest::TestRng;
-use ferrodisk_core::plan::{ALIGN, FsType, Layout, Op, PlanPart, WipeMethod};
+use ferrodisk_core::mover::{self, MoveError};
+use ferrodisk_core::plan::{ALIGN, FsType, Layout, Op, PartType, PlanPart, Style, WipeMethod};
 use ferrodisk_core::progress::Progress;
 use ferrodisk_core::queue::PendingQueue;
 use ferrodisk_core::units::MIB;
@@ -36,6 +37,12 @@ pub enum ExecError {
     Journal(#[from] JournalError),
     #[error("{0}")]
     Volume(String),
+    #[error(transparent)]
+    Move(#[from] MoveError),
+    #[error(transparent)]
+    Patch(#[from] crate::relocate::PatchError),
+    #[error("The journal has no record of the plan to resume.")]
+    NothingToResume,
     #[error("Operation {index} ({what}) failed: {source}")]
     Step {
         index: usize,
@@ -71,20 +78,28 @@ pub trait Volumes {
 /// EBR sector before every logical partition, the first MiB of every new
 /// partition (to clear old signatures), and everything a wipe covers.
 pub fn plan_extents(q: &PendingQueue) -> Vec<Extent> {
-    let size = q.base().size;
+    plan_extents_for(q.base(), q.ops())
+}
+
+/// [`plan_extents`] for a base layout and operations (as the journal keeps
+/// them, for a resume).
+pub fn plan_extents_for(base: &Layout, ops: &[Op]) -> Vec<Extent> {
+    let size = base.size;
     let mut v = vec![
         Extent::new(0, ALIGN.min(size)),
         Extent::new(size.saturating_sub(ALIGN), ALIGN.min(size)),
     ];
-    let mut states = vec![q.base().clone()];
-    let mut cur = q.base().clone();
-    for op in q.ops() {
+    let mut states = vec![base.clone()];
+    let mut cur = base.clone();
+    for op in ops {
         cur = ferrodisk_core::plan::simulate(&cur, op).expect("queued ops simulate");
         states.push(cur.clone());
     }
-    for (i, op) in q.ops().iter().enumerate() {
+    for (i, op) in ops.iter().enumerate() {
         let (before, after) = (&states[i], &states[i + 1]);
-        for p in &after.parts {
+        // EBR chains are rewritten whole, so every logical's EBR in the
+        // layouts before and after a step may be written.
+        for p in before.parts.iter().chain(&after.parts) {
             if p.logical {
                 v.push(Extent::new(p.start - ALIGN, ALIGN));
             }
@@ -101,6 +116,12 @@ pub fn plan_extents(q: &PendingQueue) -> Vec<Extent> {
                 }
             }
             Op::Wipe { id: None, .. } => v.push(Extent::new(0, size)),
+            Op::Move { id, .. } => {
+                if let (Ok(a), Ok(b)) = (before.part(*id), after.part(*id)) {
+                    let lo = a.start.min(b.start);
+                    v.push(Extent::new(lo, a.end().max(b.end()) - lo));
+                }
+            }
             _ => {}
         }
     }
@@ -163,63 +184,174 @@ pub fn apply<D: BlockWrite, V: Volumes, S: Store>(
     journal: &mut Journal<S>,
     progress: &Mutex<Progress>,
 ) -> Result<Layout, ExecError> {
-    let plan_id = q.plan_id();
-    let mut state = State {
-        plan_id: plan_id.clone(),
+    let state = State {
+        plan_id: q.plan_id(),
         disk: w.token().identity().device_path.clone(),
         ops: q.ops().to_vec(),
         op_index: 0,
         status: Status::Running,
         copy: None,
+        base: Some(q.base().clone()),
     };
-    let mut cur = q.base().clone();
-    let mut table_before = original.clone();
-    for (i, op) in q.ops().iter().enumerate() {
-        state.op_index = i;
+    // A move's chunk hashes from an earlier, finished plan mustn't be
+    // mistaken for this one's.
+    journal.clear_hashes()?;
+    run_from(state, original, w, vols, journal, progress, &mut |_| true)
+}
+
+/// Whether the journal holds an Apply that didn't finish, and so should be
+/// resumed (or at least reported) before anything else touches the disk.
+pub fn interrupted<S: Store>(journal: &mut Journal<S>) -> Option<State> {
+    journal
+        .latest()
+        .filter(|s| s.status == Status::Running && s.base.is_some())
+}
+
+/// Carries on with an Apply that was cut short, from the operation it was
+/// doing. An interrupted move continues from its last finished chunk.
+///
+/// `table` is the partition table read from the disk now; `w` must be
+/// opened with a token for [`plan_extents_for`] the journal's base and
+/// operations, and the journal's plan id.
+pub fn resume<D: BlockWrite, V: Volumes, S: Store>(
+    table: &PartitionTable,
+    w: &mut SafeWriter<D>,
+    vols: &mut V,
+    journal: &mut Journal<S>,
+    progress: &Mutex<Progress>,
+) -> Result<Layout, ExecError> {
+    let state = interrupted(journal).ok_or(ExecError::NothingToResume)?;
+    tracing::warn!(plan = %state.plan_id, index = state.op_index, "resuming an interrupted apply");
+    run_from(state, table, w, vols, journal, progress, &mut |_| true)
+}
+
+/// Like [`resume`], with a gate called between a move's chunks (tests use
+/// it to stop a move part-way, as a crash would).
+pub fn resume_gated<D: BlockWrite, V: Volumes, S: Store>(
+    table: &PartitionTable,
+    w: &mut SafeWriter<D>,
+    vols: &mut V,
+    journal: &mut Journal<S>,
+    progress: &Mutex<Progress>,
+    gate: mover::Gate,
+) -> Result<Layout, ExecError> {
+    let state = interrupted(journal).ok_or(ExecError::NothingToResume)?;
+    run_from(state, table, w, vols, journal, progress, gate)
+}
+
+/// [`apply`] with a gate between a move's chunks.
+pub fn apply_gated<D: BlockWrite, V: Volumes, S: Store>(
+    q: &PendingQueue,
+    original: &PartitionTable,
+    w: &mut SafeWriter<D>,
+    vols: &mut V,
+    journal: &mut Journal<S>,
+    progress: &Mutex<Progress>,
+    gate: mover::Gate,
+) -> Result<Layout, ExecError> {
+    let state = State {
+        plan_id: q.plan_id(),
+        disk: w.token().identity().device_path.clone(),
+        ops: q.ops().to_vec(),
+        op_index: 0,
+        status: Status::Running,
+        copy: None,
+        base: Some(q.base().clone()),
+    };
+    journal.clear_hashes()?;
+    run_from(state, original, w, vols, journal, progress, gate)
+}
+
+fn as_read(t: Table) -> PartitionTable {
+    match t {
+        Table::Gpt(g) => PartitionTable::Gpt(ferrodisk_pt::gpt::GptReport {
+            gpt: g,
+            primary: None,
+            backup: None,
+            warnings: vec![],
+        }),
+        Table::Mbr(m) => PartitionTable::Mbr(m),
+        Table::None => PartitionTable::None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_from<D: BlockWrite, V: Volumes, S: Store>(
+    mut state: State,
+    table: &PartitionTable,
+    w: &mut SafeWriter<D>,
+    vols: &mut V,
+    journal: &mut Journal<S>,
+    progress: &Mutex<Progress>,
+    gate: mover::Gate,
+) -> Result<Layout, ExecError> {
+    let base = state.base.clone().ok_or(ExecError::NothingToResume)?;
+    let ops = state.ops.clone();
+    let mut cur = base;
+    for op in &ops[..state.op_index.min(ops.len())] {
+        cur = ferrodisk_core::plan::simulate(&cur, op).expect("journalled ops simulate");
+    }
+    let mut table_before = table.clone();
+    for (i, op) in ops.iter().enumerate().skip(state.op_index) {
+        if state.op_index != i {
+            state.op_index = i;
+            state.copy = None;
+        }
         state.status = Status::Running;
         journal.record(&state)?;
         if let Ok(mut p) = progress.lock() {
-            p.start_phase(0, q.len() as u64);
+            p.start_phase(0, ops.len() as u64);
             p.set_done(i as u64);
         }
         let next = ferrodisk_core::plan::simulate(&cur, op).expect("queued ops simulate");
-        tracing::info!(plan = %plan_id, index = i, op = %op.describe(), "applying");
-        step(op, &cur, &next, &table_before, w, vols, progress).map_err(|e| ExecError::Step {
+        tracing::info!(plan = %state.plan_id, index = i, op = %op.describe(), "applying");
+        let mut ctx = Ctx {
+            w: &mut *w,
+            vols: &mut *vols,
+            journal: &mut *journal,
+            state: &mut state,
+            progress,
+            gate: &mut *gate,
+        };
+        step(op, &cur, &next, &table_before, &mut ctx).map_err(|e| ExecError::Step {
             index: i + 1,
             what: op.describe(),
             source: Box::new(e),
         })?;
         // Later table writes keep slots and EBRs relative to what is on the
         // disk now.
-        table_before = match layout::build(&next, &table_before)? {
-            Table::Gpt(g) => PartitionTable::Gpt(ferrodisk_pt::gpt::GptReport {
-                gpt: g,
-                primary: None,
-                backup: None,
-                warnings: vec![],
-            }),
-            Table::Mbr(m) => PartitionTable::Mbr(m),
-            Table::None => PartitionTable::None,
-        };
+        table_before = as_read(layout::build(&next, &table_before)?);
         cur = next;
     }
     vols.ensure_letters(&cur)?;
     state.status = Status::Finished;
-    state.op_index = q.len();
+    state.op_index = ops.len();
+    state.copy = None;
     journal.record(&state)?;
+    journal.clear_hashes()?;
     Ok(cur)
 }
 
-fn step<D: BlockWrite, V: Volumes>(
+struct Ctx<'a, 'g, D: BlockWrite, V: Volumes, S: Store> {
+    w: &'a mut SafeWriter<D>,
+    vols: &'a mut V,
+    journal: &'a mut Journal<S>,
+    state: &'a mut State,
+    progress: &'a Mutex<Progress>,
+    gate: &'a mut (dyn FnMut(u64) -> bool + 'g),
+}
+
+fn step<D: BlockWrite, V: Volumes, S: Store>(
     op: &Op,
     before: &Layout,
     after: &Layout,
     table_before: &PartitionTable,
-    w: &mut SafeWriter<D>,
-    vols: &mut V,
-    progress: &Mutex<Progress>,
+    ctx: &mut Ctx<'_, '_, D, V, S>,
 ) -> Result<(), ExecError> {
     let table = || layout::build(after, table_before);
+    let progress = ctx.progress;
+    let w = &mut *ctx.w;
+    let vols = &mut *ctx.vols;
     match op {
         Op::Initialize { .. } => {
             write_table(w, &table()?)?;
@@ -301,9 +433,69 @@ fn step<D: BlockWrite, V: Volumes>(
             wipe(w, 0, len, *method, progress)?;
             vols.rescan()?;
         }
-        Op::SetHidden { .. } | Op::SetActive { .. } | Op::SetType { .. } => {
+        Op::SetHidden { .. } | Op::SetActive { .. } | Op::SetType { .. } | Op::SetLogical { .. } => {
             write_table(w, &table()?)?;
             vols.rescan()?;
+        }
+        Op::Move { id, .. } => {
+            let old = before.part(*id).expect("planned");
+            let new = after.part(*id).expect("planned");
+            let resuming = ctx.state.copy.is_some();
+            if !resuming {
+                // 1. Offline, and "parked" under a type Windows won't
+                //    mount, so a crash mid-move can't let anything write to
+                //    a half-moved volume.
+                vols.take_offline(old)?;
+                let mut parked = before.clone();
+                if let Some(p) = parked.parts.iter_mut().find(|p| p.id == *id) {
+                    p.ptype = PartType::moving(before.style);
+                }
+                write_table(w, &layout::build(&parked, table_before)?)?;
+                vols.rescan()?;
+                ctx.state.copy = Some(mover::new_copy(old.start, new.start, old.len, mover::CHUNK));
+                ctx.journal.record(ctx.state)?;
+            }
+            // 2. Copy, verify (resumes from the journal).
+            if !ctx.state.copy.as_ref().is_some_and(|c| c.finished) {
+                mover::run(w, ctx.journal, ctx.state, progress, ctx.gate)?;
+                // 3. Point the boot sector at the new start.
+                let patched = crate::relocate::patch_start(w, new.start, new.len)?;
+                tracing::info!(?patched, "boot sector start updated");
+                if let Some(c) = ctx.state.copy.as_mut() {
+                    c.finished = true;
+                }
+                ctx.journal.record(ctx.state)?;
+            }
+            // 4. The table points at the new place, with the real type.
+            write_table(w, &table()?)?;
+            vols.rescan()?;
+            if new.letter.is_some() {
+                vols.set_letter(new, None)?;
+            }
+        }
+        Op::ConvertStyle { to } => {
+            for p in &before.parts {
+                vols.take_offline(p)?;
+            }
+            let t = table()?;
+            write_table(w, &t)?;
+            if *to == Style::Mbr {
+                // The MBR is in place, so the disk reads as MBR from here;
+                // clear the old GPT headers so nothing mistakes them for a
+                // table.
+                let ss = w.device().logical_sector_size() as u64;
+                let len = w.len();
+                let zeros = vec![0u8; (33 * ss) as usize];
+                w.write_at(ss, &zeros)?;
+                w.write_at(len - 33 * ss, &zeros)?;
+                w.flush()?;
+            }
+            vols.rescan()?;
+            for p in &after.parts {
+                if p.letter.is_some() {
+                    vols.set_letter(p, None)?;
+                }
+            }
         }
     }
     Ok(())

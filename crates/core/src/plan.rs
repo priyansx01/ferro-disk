@@ -41,6 +41,19 @@ impl PartType {
     pub const GPT_MSR: &'static str = "e3c9e316-0b5c-4db8-817d-f92df00215ae";
     pub const GPT_RECOVERY: &'static str = "de94bba4-06d1-4d40-a16a-bfd50179d6ac";
     pub const MBR_EXTENDED: u8 = 0x0F;
+    /// Type Ferrodisk gives a partition while its data is being moved, so
+    /// Windows doesn't mount a half-moved volume after a crash.
+    pub const GPT_MOVING: &'static str = "8f3a1b6e-46f2-4c5a-9d1e-6f7272666d76";
+    /// MBR type 0x7F ("reserved for local use"), for the same purpose.
+    pub const MBR_MOVING: u8 = 0x7F;
+
+    /// The "move in progress" type for a style.
+    pub fn moving(style: Style) -> PartType {
+        match style {
+            Style::Mbr => PartType::Mbr(Self::MBR_MOVING),
+            _ => PartType::Gpt(Self::GPT_MOVING.into()),
+        }
+    }
 
     /// The usual data type for a style.
     pub fn data(style: Style, fs: FsType) -> PartType {
@@ -257,6 +270,12 @@ pub enum PlanError {
     Fat32TooBig,
     #[error("Only MBR disks have an active partition.")]
     ActiveNeedsMbr,
+    #[error("That doesn't change anything.")]
+    NoChange,
+    #[error("The disk can't be converted: {0}")]
+    CannotConvert(String),
+    #[error("An active (boot) partition can't be logical. Clear the active flag first.")]
+    ActiveLogical,
     #[error(
         "The disk changed since this plan was made, so it was not applied. Ferrodisk read the disk again; review the plan and apply it again."
     )]
@@ -473,10 +492,12 @@ pub fn validate(l: &Layout) -> Result<(), PlanError> {
             return Err(PlanError::Empty);
         }
         if p.geometry_changed() {
-            if !is_aligned(p.start, ALIGN) {
+            // Only what the plan changed has to be aligned: moving an old,
+            // unaligned partition to a 1 MiB boundary keeps its size.
+            if p.orig.is_none_or(|o| o.0 != p.start) && !is_aligned(p.start, ALIGN) {
                 return Err(PlanError::NotAligned { what: "the start" });
             }
-            if !is_aligned(p.len, ALIGN) {
+            if p.orig.is_none_or(|o| o.1 != p.len) && !is_aligned(p.len, ALIGN) {
                 return Err(PlanError::NotAligned { what: "the size" });
             }
             if p.start < first || p.end() > last {
@@ -602,6 +623,22 @@ pub enum Op {
         id: PartId,
         ptype: PartType,
     },
+    /// Move the partition's data to a new start; the size stays.
+    Move {
+        id: PartId,
+        new_start: u64,
+    },
+    /// Turn a primary partition into a logical one, or back (MBR only;
+    /// the data stays where it is).
+    SetLogical {
+        id: PartId,
+        logical: bool,
+    },
+    /// Convert the partition table between MBR and GPT, keeping every
+    /// partition and its data where it is.
+    ConvertStyle {
+        to: Style,
+    },
 }
 
 impl Op {
@@ -627,6 +664,10 @@ impl Op {
             Op::SetHidden { id, hidden: false } => format!("Unhide partition {id}"),
             Op::SetActive { id } => format!("Mark partition {id} active"),
             Op::SetType { id, .. } => format!("Change partition {id}'s type"),
+            Op::Move { id, new_start } => format!("Move partition {id} to start at {}", Bytes(*new_start)),
+            Op::SetLogical { id, logical: true } => format!("Make partition {id} logical"),
+            Op::SetLogical { id, logical: false } => format!("Make partition {id} primary"),
+            Op::ConvertStyle { to } => format!("Convert the disk to {to:?}"),
         }
     }
 
@@ -880,9 +921,118 @@ pub fn simulate(l: &Layout, op: &Op) -> Result<Layout, PlanError> {
             }
             n.part_mut(*id)?.ptype = ptype.clone();
         }
+        Op::Move { id, new_start } => {
+            let p = l.part(*id)?;
+            not_protected(p)?;
+            if let Some(r) = &p.fs_locked {
+                return Err(PlanError::Protected(r.clone()));
+            }
+            if *new_start == p.start {
+                return Err(PlanError::NoChange);
+            }
+            if !is_aligned(*new_start, ALIGN) {
+                return Err(PlanError::NotAligned { what: "the start" });
+            }
+            n.part_mut(*id)?.start = *new_start;
+        }
+        Op::SetLogical { id, logical } => {
+            let p = l.part(*id)?;
+            not_protected(p)?;
+            if l.style != Style::Mbr {
+                return Err(PlanError::BadLogical);
+            }
+            if p.logical == *logical {
+                return Err(PlanError::NoChange);
+            }
+            if *logical && p.active {
+                return Err(PlanError::ActiveLogical);
+            }
+            n.part_mut(*id)?.logical = *logical;
+        }
+        Op::ConvertStyle { to } => convert_style(l, &mut n, *to)?,
     }
     validate(&n)?;
     Ok(n)
+}
+
+/// What a partition's type becomes on the other style, if it has a
+/// counterpart. `Ok(None)` means the partition is dropped (an empty
+/// Microsoft reserved partition has no MBR counterpart and holds no data).
+fn convert_type(p: &PlanPart, to: Style) -> Result<Option<PartType>, String> {
+    let what = || p.describe();
+    match (&p.ptype, to) {
+        (PartType::Mbr(t), Style::Gpt) => match *t & !0x10 {
+            0x07 | 0x0B | 0x0C | 0x0E | 0x06 | 0x04 | 0x01 => {
+                Ok(Some(PartType::Gpt(PartType::GPT_BASIC_DATA.into())))
+            }
+            0x27 => Ok(Some(PartType::Gpt(PartType::GPT_RECOVERY.into()))),
+            0xEF => Ok(Some(PartType::Gpt(PartType::GPT_ESP.into()))),
+            _ => Err(format!(
+                "{} has MBR type {t:#04x}, which has no GPT counterpart Ferrodisk knows.",
+                what()
+            )),
+        },
+        (PartType::Gpt(g), Style::Mbr) => match g.as_str() {
+            PartType::GPT_BASIC_DATA => Ok(Some(PartType::data(Style::Mbr, p.fs))),
+            PartType::GPT_RECOVERY => Ok(Some(PartType::Mbr(0x27))),
+            PartType::GPT_ESP => Ok(Some(PartType::Mbr(0xEF))),
+            PartType::GPT_MSR => Ok(None),
+            _ => Err(format!(
+                "{} has a GPT type with no MBR counterpart Ferrodisk knows.",
+                what()
+            )),
+        },
+        _ => Err(format!("{} already has a type for that style.", what())),
+    }
+}
+
+fn convert_style(l: &Layout, n: &mut Layout, to: Style) -> Result<(), PlanError> {
+    let bad = |s: String| Err(PlanError::CannotConvert(s));
+    if l.style == Style::None || to == Style::None {
+        return Err(PlanError::NotInitialised);
+    }
+    if l.style == to {
+        return Err(PlanError::NoChange);
+    }
+    if let Some(p) = l.parts.iter().find(|p| p.protected.is_some()) {
+        return Err(PlanError::Protected(p.protected.clone().unwrap_or_default()));
+    }
+    let ss = l.sector as u64;
+    let mut parts = Vec::new();
+    for p in &l.parts {
+        let Some(t) = convert_type(p, to).map_err(PlanError::CannotConvert)? else {
+            continue;
+        };
+        let mut q = p.clone();
+        q.ptype = t;
+        q.logical = false;
+        q.active = false;
+        q.uid = String::new();
+        q.name = if to == Style::Gpt {
+            "Basic data partition".into()
+        } else {
+            String::new()
+        };
+        if to == Style::Gpt && (q.start < 34 * ss || q.end() > l.size.saturating_sub(33 * ss)) {
+            return bad(format!(
+                "{} sits where the GPT table has to go (the first and last 17 KiB of the disk).",
+                p.describe()
+            ));
+        }
+        parts.push(q);
+    }
+    if to == Style::Mbr && parts.len() > MBR_MAX_PRIMARY {
+        return bad(format!(
+            "it has {} partitions and an MBR disk holds 4 primary ones. Ferrodisk doesn't turn extra partitions into logical ones during a conversion yet.",
+            parts.len()
+        ));
+    }
+    if to == Style::Mbr && parts.iter().any(|p| p.end() > mbr_limit(l)) {
+        return Err(PlanError::Mbr2TiB);
+    }
+    n.style = to;
+    n.parts = parts;
+    Ok(())
 }
 
 /// The largest free gap on the layout, for "create in the biggest space".

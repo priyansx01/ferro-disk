@@ -4,7 +4,7 @@ Each phase ends with `cargo build`, `cargo clippy -- -D warnings` and `cargo tes
 
 Legend: **[x]** built and tested (tests pass on Linux, or in Windows CI where noted). **[~]** built and compiles for Windows, but not yet seen working on real Windows. **[ ]** not started.
 
-**Current phase:** Phase 2 built; see notes under each phase.
+**Current phase:** Phase 3 built; see notes under each phase.
 
 ## Phase 0: workspace, safety guard, VHDX harness
 - [x] Pre-mortem written and added to FAILURE-MODES.md (P0-1 to P0-13)
@@ -56,10 +56,22 @@ Notes:
 - Formatting goes through PowerShell's `Format-Volume`; a direct API call can replace it later.
 
 ## Phase 3: raw data moves
-- [ ] Journalled copy engine with overlap handling and resume
-- [ ] Move, resize-with-move, extend into non-adjacent space, split, merge, allocate free space, align, primary↔logical, MBR↔GPT
-- [ ] Restart Manager lock-holder list
-- Exit: each move survives 200 random kills and resumes to identical hashes
+- [x] Pre-mortem added to FAILURE-MODES.md (P3-1 to P3-16)
+- [x] Journalled copy engine (`core::mover`): overlap-safe chunk order, source hashes saved first, staging for chunks that overlap their own source, BLAKE3 check of every chunk before writing and of the whole destination after; resumes after a power cut or a kill
+- [x] Move, with the partition "parked" under a type Windows doesn't mount while its data is in flight; boot-sector start fixed afterwards (NTFS, FAT, exFAT with its checksum)
+- [x] Built from basic operations (`core::compose`): resize-with-move, extend into non-adjacent space, allocate space from one partition to another, split (files stay in the first part), align
+- [x] Primary ↔ logical (MBR, table only), MBR ↔ GPT for data disks (table only; up to 4 partitions to MBR)
+- [x] Resume after a restart: the journal keeps the plan's base layout, so `exec::resume` carries on from the operation and chunk it stopped at
+- [~] All of the above on Windows: `vhdx_moves` (move interrupted and resumed with chkdsk, MBR ↔ GPT with files, logical → primary) runs in the `vhdx` CI job
+- [ ] Merge partitions that both hold files (needs the file-level copier, so it isn't offered)
+- [ ] Restart Manager list of programs holding a volume
+- [ ] Shutdown block, sleep prevention and AC-power check around Apply
+- [ ] Moves and conversions in the window and the command line (the window is still read-only)
+- Exit: each move survives 200 random kills and resumes to identical hashes. **Met on image files**: `two_hundred_random_kills` kills a real process 200 times across repeated moves and checks every finished move byte for byte; in-process property tests add 300 random power-cut sequences in the copy engine and 200 random plans with cuts through the executor. On VHDX the move is interrupted once and resumed (see the `vhdx` job).
+
+Notes:
+- Moves and conversions are refused on the system and boot disks; those need PreOS (Phase 5).
+- The journal file grows to about 70 MiB on its first move, because the hash list sits after a 64 MiB staging area. Making it sparse is a small later fix.
 
 ## Phase 4: clone and Migrate OS
 - [ ] Used-block and sector clone; larger/smaller target with per-partition resize

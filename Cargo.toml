@@ -53,3 +53,7 @@ undocumented_unsafe_blocks = "deny"
 
 [profile.release]
 debug = 1
+
+# Hashing dominates the move and manifest tests; optimise it even in debug.
+[profile.dev.package.blake3]
+opt-level = 3

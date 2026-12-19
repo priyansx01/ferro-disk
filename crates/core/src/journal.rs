@@ -23,6 +23,13 @@ const HEADER: usize = 8 + 8 + 4 + 32;
 /// Where the staging area starts in the file.
 pub const STAGE_OFFSET: u64 = 2 * SLOT_SIZE;
 const STAGE_HEADER: u64 = 4096;
+/// Largest chunk the staging area holds.
+pub const STAGE_MAX: u64 = 64 << 20;
+/// Where the list of source-chunk hashes starts in the file.
+pub const HASH_OFFSET: u64 = STAGE_OFFSET + STAGE_HEADER + STAGE_MAX;
+pub const HASH_MAGIC: &[u8; 8] = b"FDHASH01";
+/// At most this many chunk hashes (64 MiB of hashes).
+pub const HASH_MAX: u64 = 2 << 20;
 
 /// A byte store for the journal: a file, or memory in tests.
 pub trait Store {
@@ -121,10 +128,17 @@ pub struct CopyState {
     pub chunk: u64,
     /// Copy runs forward (dst < src) or backward (dst > src).
     pub forward: bool,
+    /// Number of chunks.
+    pub chunks: u64,
+    /// The BLAKE3 of every source chunk is in the journal's hash area
+    /// (see [`Journal::write_hashes`]).
+    pub hashed: bool,
     /// Chunks finished and flushed.
     pub done: u64,
-    /// BLAKE3 of each source chunk, in copy order, for the final check.
-    pub hashes: Vec<String>,
+    /// Every destination chunk was read back and matched its hash.
+    pub verified: bool,
+    /// Steps after the copy (boot sector fix, final table) are done.
+    pub finished: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,6 +159,10 @@ pub struct State {
     pub op_index: usize,
     pub status: Status,
     pub copy: Option<CopyState>,
+    /// The layout the queue was planned against, so an interrupted Apply
+    /// can be resumed after a restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<crate::plan::Layout>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -252,7 +270,7 @@ impl<S: Store> Journal<S> {
         }
         let index = u64::from_le_bytes(h[8..16].try_into().ok()?);
         let len = u64::from_le_bytes(h[16..24].try_into().ok()?) as usize;
-        if len > 64 << 20 {
+        if len as u64 > STAGE_MAX {
             return None;
         }
         let mut data = vec![0u8; len];
@@ -265,6 +283,51 @@ impl<S: Store> Journal<S> {
     /// Forgets the staged chunk.
     pub fn clear_stage(&mut self) -> Result<(), JournalError> {
         self.store.write_at(STAGE_OFFSET, &[0u8; 56])?;
+        self.store.sync()?;
+        Ok(())
+    }
+
+    /// Saves the BLAKE3 hash of every source chunk, before any of them is
+    /// overwritten, so the copy can be checked even after a restart.
+    pub fn write_hashes(&mut self, hashes: &[[u8; 32]]) -> Result<(), JournalError> {
+        if hashes.len() as u64 > HASH_MAX {
+            return Err(JournalError::TooLarge(hashes.len() * 32));
+        }
+        let body: Vec<u8> = hashes.iter().flatten().copied().collect();
+        self.store.write_at(HASH_OFFSET + 4096, &body)?;
+        self.store.sync()?;
+        let mut h = vec![0u8; 8 + 8 + 32];
+        h[..8].copy_from_slice(HASH_MAGIC);
+        h[8..16].copy_from_slice(&(hashes.len() as u64).to_le_bytes());
+        h[16..48].copy_from_slice(blake3::hash(&body).as_bytes());
+        self.store.write_at(HASH_OFFSET, &h)?;
+        self.store.sync()?;
+        Ok(())
+    }
+
+    /// The saved chunk hashes, if they are there and intact.
+    pub fn hashes(&mut self) -> Option<Vec<[u8; 32]>> {
+        let mut h = [0u8; 48];
+        if self.store.read_at(HASH_OFFSET, &mut h).ok()? < 48 || &h[..8] != HASH_MAGIC {
+            return None;
+        }
+        let n = u64::from_le_bytes(h[8..16].try_into().ok()?);
+        if n > HASH_MAX {
+            return None;
+        }
+        let mut body = vec![0u8; n as usize * 32];
+        if self.store.read_at(HASH_OFFSET + 4096, &mut body).ok()? < body.len() {
+            return None;
+        }
+        if blake3::hash(&body).as_bytes() != &h[16..48] {
+            return None;
+        }
+        Some(body.as_chunks::<32>().0.to_vec())
+    }
+
+    /// Forgets the saved hashes.
+    pub fn clear_hashes(&mut self) -> Result<(), JournalError> {
+        self.store.write_at(HASH_OFFSET, &[0u8; 48])?;
         self.store.sync()?;
         Ok(())
     }
@@ -298,7 +361,26 @@ mod tests {
             op_index: i,
             status: Status::Running,
             copy: None,
+            base: None,
         }
+    }
+
+    #[test]
+    fn hashes_roundtrip_and_torn() {
+        let mut j = Journal::open(MemStore::default());
+        assert!(j.hashes().is_none());
+        let hs: Vec<[u8; 32]> = (0..1000u32)
+            .map(|i| *blake3::hash(&i.to_le_bytes()).as_bytes())
+            .collect();
+        j.write_hashes(&hs).unwrap();
+        assert_eq!(j.hashes().unwrap(), hs);
+        let mut store = j.into_store();
+        // A torn rewrite of the list keeps the header from matching.
+        store.tear_at = Some(store.writes);
+        let mut j = Journal::open(&mut store);
+        let other: Vec<[u8; 32]> = hs.iter().rev().copied().collect();
+        assert!(j.write_hashes(&other).is_err());
+        assert!(j.hashes().is_none(), "a torn list must not read as valid");
     }
 
     #[test]

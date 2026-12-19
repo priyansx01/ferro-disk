@@ -191,10 +191,10 @@ fn assert_kept(before: &MemDisk, after: &MemDisk, base: &Layout, ops: &[Op], fin
         let Some(q) = fin.parts.iter().find(|q| q.id == p.id) else {
             continue;
         };
-        let keep = p.len.min(q.len);
-        let (s, n) = (p.start as usize, keep as usize);
+        let keep = p.len.min(q.len) as usize;
+        let (s, t) = (p.start as usize, q.start as usize);
         assert!(
-            before.bytes()[s..s + n] == after.bytes()[s..s + n],
+            before.bytes()[s..s + keep] == after.bytes()[t..t + keep],
             "partition {} lost data after {ops:?}",
             p.id
         );
@@ -356,12 +356,207 @@ fn arb_op() -> impl Strategy<Value = Op> {
         1 => id.clone().prop_map(|id| Op::SetActive { id }),
         1 => (id.clone(), any::<bool>()).prop_map(|(id, hidden)| Op::SetHidden { id, hidden }),
         1 => id.clone().prop_map(|id| Op::Format { id, fs: FsType::Fat32, label: String::new() }),
-        1 => id.prop_map(|id| Op::Wipe { id: Some(id), method: WipeMethod::Zero }),
+        1 => id.clone().prop_map(|id| Op::Wipe { id: Some(id), method: WipeMethod::Zero }),
+        3 => (id.clone(), 1u64..60).prop_map(|(id, s)| Op::Move { id, new_start: s * MIB }),
+        1 => (id, any::<bool>()).prop_map(|(id, logical)| Op::SetLogical { id, logical }),
+        1 => prop_oneof![Just(Style::Gpt), Just(Style::Mbr)].prop_map(|to| Op::ConvertStyle { to }),
     ]
+}
+
+/// Applies `q` with power cuts after the given numbers of writes, resuming
+/// from the journal after each, the way the app does after a restart.
+fn run_with_cuts(
+    disk: MemDisk,
+    q: &PendingQueue,
+    table: &PartitionTable,
+    cuts: &[(u64, bool)],
+) -> (Layout, MemDisk) {
+    let mut d = disk;
+    let mut store = MemStore::default();
+    let mut first = true;
+    let mut cuts = cuts.iter();
+    loop {
+        let id = DiskIdentity::memory(&mut d).unwrap();
+        let mut j = Journal::open(&mut store);
+        let (base, ops, plan) = match exec::interrupted(&mut j) {
+            Some(s) if !first => (s.base.clone().unwrap(), s.ops.clone(), s.plan_id.clone()),
+            _ => (q.base().clone(), q.ops().to_vec(), q.plan_id()),
+        };
+        let tok = Guard::new(Mode::Normal)
+            .authorize(&id, &exec::plan_extents_for(&base, &ops), &plan)
+            .unwrap();
+        let now = if first {
+            table.clone()
+        } else {
+            read_table(&mut d).unwrap()
+        };
+        let cut = cuts.next();
+        let dev = FaultyDisk::new(d, cut.map_or(u64::MAX, |c| c.0), cut.is_some_and(|c| c.1));
+        let mut w = SafeWriter::open(dev, tok, &id).unwrap();
+        let mut vols = FakeVolumes::default();
+        let r = if first {
+            exec::apply(q, &now, &mut w, &mut vols, &mut j, &progress())
+        } else {
+            exec::resume(&now, &mut w, &mut vols, &mut j, &progress())
+        };
+        d = w.device().clone().into_inner();
+        match r {
+            Ok(fin) => return (fin, d),
+            Err(e) => {
+                assert!(cut.is_some(), "failed without a power cut: {e}");
+                if exec::interrupted(&mut j).is_none() {
+                    // The cut came before the first journal record: start
+                    // again from the top.
+                    first = true;
+                    continue;
+                }
+                first = false;
+            }
+        }
+    }
+}
+
+#[test]
+fn move_partitions_both_ways() {
+    let disk = data_disk(
+        Style::Gpt,
+        &[(1, 10, false), (20, 10, false), (40, 10, false)],
+        11,
+    );
+    let mut d = disk.clone();
+    let (base, table) = read_layout(&mut d);
+    let mut q = PendingQueue::new(base.clone(), 1);
+    // Overlapping move left, a far move right, and an overlapping right.
+    q.push(Op::Move {
+        id: 2,
+        new_start: 15 * MIB,
+    })
+    .unwrap();
+    q.push(Op::Move {
+        id: 3,
+        new_start: 52 * MIB,
+    })
+    .unwrap();
+    q.push(Op::Move {
+        id: 1,
+        new_start: 3 * MIB,
+    })
+    .unwrap();
+    let (r, mut after, vols) = run(disk.clone(), &q, &table);
+    let fin = r.unwrap();
+    assert_table_matches(&mut after, &fin);
+    assert_kept(&disk, &after, &base, q.ops(), &fin);
+    // Each move took the volume offline and parked it before copying.
+    assert!(vols.calls.iter().filter(|c| c.starts_with("offline")).count() >= 3);
+    // GUIDs kept.
+    let (l2, _) = read_layout(&mut after);
+    for p in &base.parts {
+        assert!(
+            l2.parts.iter().any(|x| x.uid == p.uid),
+            "GUID of {} changed",
+            p.id
+        );
+    }
+}
+
+#[test]
+fn convert_mbr_to_gpt_and_back_keeps_data() {
+    let disk = data_disk(Style::Mbr, &[(1, 10, false), (12, 8, true), (22, 8, true)], 12);
+    let mut d = disk.clone();
+    let (base, table) = read_layout(&mut d);
+    let mut q = PendingQueue::new(base.clone(), 1);
+    q.push(Op::ConvertStyle { to: Style::Gpt }).unwrap();
+    let (r, mut after, _) = run(disk.clone(), &q, &table);
+    let fin = r.unwrap();
+    assert!(matches!(read_table(&mut after).unwrap(), PartitionTable::Gpt(_)));
+    assert_table_matches(&mut after, &fin);
+    assert_kept(&disk, &after, &base, q.ops(), &fin);
+    // And back.
+    let (base2, table2) = read_layout(&mut after);
+    let mut q = PendingQueue::new(base2.clone(), 2);
+    q.push(Op::ConvertStyle { to: Style::Mbr }).unwrap();
+    let (r, mut back, _) = run(after.clone(), &q, &table2);
+    let fin = r.unwrap();
+    assert!(matches!(read_table(&mut back).unwrap(), PartitionTable::Mbr(_)));
+    assert_table_matches(&mut back, &fin);
+    assert_kept(&after, &back, &base2, q.ops(), &fin);
+    // The old GPT headers are gone.
+    assert!(back.bytes()[512..1024].iter().all(|&b| b == 0));
+}
+
+#[test]
+fn logical_to_primary_and_back() {
+    let disk = data_disk(Style::Mbr, &[(1, 10, false), (12, 8, true), (22, 8, true)], 13);
+    let mut d = disk.clone();
+    let (base, table) = read_layout(&mut d);
+    let mut q = PendingQueue::new(base.clone(), 1);
+    // The last logical becomes primary (the extended shrinks to the first).
+    q.push(Op::SetLogical {
+        id: 3,
+        logical: false,
+    })
+    .unwrap();
+    let (r, mut after, _) = run(disk.clone(), &q, &table);
+    let fin = r.unwrap();
+    assert_table_matches(&mut after, &fin);
+    assert_kept(&disk, &after, &base, q.ops(), &fin);
+    let PartitionTable::Mbr(m) = read_table(&mut after).unwrap() else {
+        panic!()
+    };
+    assert_eq!(m.logicals.len(), 1);
+}
+
+#[test]
+fn interrupted_move_resumes_after_each_kind_of_cut() {
+    let disk = data_disk(Style::Gpt, &[(1, 10, false), (20, 30, false)], 14);
+    let mut d = disk.clone();
+    let (base, table) = read_layout(&mut d);
+    let mut q = PendingQueue::new(base.clone(), 1);
+    // A 30 MiB move by 4 MiB: chunks overlap their own source.
+    q.push(Op::Move {
+        id: 2,
+        new_start: 24 * MIB,
+    })
+    .unwrap();
+    q.push(Op::SetLabel {
+        id: 1,
+        label: "after".into(),
+    })
+    .unwrap();
+    for cut in 0..14u64 {
+        for tear in [false, true] {
+            let (fin, mut after) = run_with_cuts(disk.clone(), &q, &table, &[(cut, tear)]);
+            assert_table_matches(&mut after, &fin);
+            assert_kept(&disk, &after, &base, q.ops(), &fin);
+        }
+    }
 }
 
 proptest! {
     #![proptest_config(ProptestConfig { cases: 200, ..ProptestConfig::default() })]
+    #[test]
+    fn random_plans_survive_power_cuts(
+        mbr in any::<bool>(),
+        ops in prop::collection::vec(arb_op(), 1..6),
+        cuts in prop::collection::vec((0u64..30, any::<bool>()), 1..4),
+    ) {
+        let style = if mbr { Style::Mbr } else { Style::Gpt };
+        let layout = if mbr { vec![(1, 8, false), (10, 8, true), (20, 8, true)] } else { vec![(1, 8, false), (10, 8, false), (20, 8, false)] };
+        let disk = data_disk(style, &layout, 10);
+        let mut d = disk.clone();
+        let (base, table) = read_layout(&mut d);
+        let mut q = PendingQueue::new(base.clone(), 1);
+        for op in ops {
+            // Only operations that keep data can be checked byte for byte.
+            if !op.destroys_data() && !matches!(op, Op::Create { .. }) {
+                let _ = q.push(op);
+            }
+        }
+        let (fin, mut after) = run_with_cuts(disk.clone(), &q, &table, &cuts);
+        assert_table_matches(&mut after, &fin);
+        assert_kept(&disk, &after, &base, q.ops(), &fin);
+    }
+
     #[test]
     fn random_plans_keep_untouched_partitions(
         mbr in any::<bool>(),
