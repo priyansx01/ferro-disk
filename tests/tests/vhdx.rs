@@ -264,3 +264,34 @@ fn dependency_scan_reads_this_pc() {
         "{hit:?}"
     );
 }
+
+#[test]
+#[ignore = "attaches VHDX files; run elevated on Windows with --ignored"]
+fn health_and_surface_scan_on_a_vhdx() {
+    use ferrodisk_core::progress::{Phase, Progress};
+    let dir = harness_dir().unwrap();
+    let name = "health";
+    let _ = win::detach(&dir, name);
+    win::delete(&dir, name).unwrap();
+    win::create(&dir, name, 64 * MIB, 512).unwrap();
+    let phys = win::attach(&dir, name).unwrap();
+    // A virtual disk has no SMART: that must read as "not available".
+    assert_eq!(ferrodisk_win::smart::health(&phys).unwrap(), None);
+    // The runner's own system disk: whatever it answers must parse.
+    eprintln!(
+        "disk 0 health: {:?}",
+        ferrodisk_win::smart::health(r"\\.\PhysicalDrive0")
+    );
+    let mut raw = ferrodisk_win::raw::RawDisk::open_read(&phys).unwrap();
+    let p = std::sync::Mutex::new(Progress::new(vec![Phase {
+        name: "Reading every sector".into(),
+        weight: 1.0,
+    }]));
+    let r = ferrodisk_health::surface::scan(&mut raw, 4 * MIB, std::time::Duration::from_secs(60), &p);
+    assert!(r.bad.is_empty() && !r.partial && r.checked == 64 * MIB, "{r:?}");
+    let b = ferrodisk_health::bench::read_bench(&mut raw, 32 * MIB, 500).unwrap();
+    eprintln!("VHDX read speed: {b:?}");
+    drop(raw);
+    let _ = win::detach(&dir, name);
+    let _ = win::delete(&dir, name);
+}

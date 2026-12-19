@@ -16,6 +16,7 @@ tempfile.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
 ferrodisk-clone = { path = "../crates/clone" }
+ferrodisk-health = { path = "../crates/health" }
 serde_json.workspace = true
 ferrodisk-win.workspace = true
 xtask = { path = "../xtask" }

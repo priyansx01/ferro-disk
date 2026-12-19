@@ -4,7 +4,7 @@ Each phase ends with `cargo build`, `cargo clippy -- -D warnings` and `cargo tes
 
 Legend: **[x]** built and tested (tests pass on Linux, or in Windows CI where noted). **[~]** built and compiles for Windows, but not yet seen working on real Windows. **[ ]** not started.
 
-**Current phase:** Phase 5 partly built (agent and job file; nothing has booted into WinPE yet); see notes under each phase.
+**Current phase:** Phase 6 partly built (health parsers, surface test, benchmark; not yet checked on a real drive); see notes under each phase.
 
 ## Phase 0: workspace, safety guard, VHDX harness
 - [x] Pre-mortem written and added to FAILURE-MODES.md (P0-1 to P0-13)
@@ -97,10 +97,14 @@ Notes:
 - Exit: queued move on a locked volume completes in a Hyper-V VM, including after a forced power-off. **Not met in a VM** (needs a self-hosted Hyper-V runner). The same agent code finishes a queued move of the system partition after a forced power-off on a memory disk, and the agent executable finishes a move on a VHDX after being killed.
 
 ## Phase 6: health
-- [ ] ATA SMART, NVMe health log, temperature, plain-language status
-- [ ] Surface test with bad-sector map, benchmark
-- [ ] Secure erase / NVMe sanitize through the guard
-- Exit: readings match a second tool on SATA SSD, NVMe and HDD
+- [x] Pre-mortem added to FAILURE-MODES.md (P6-1 to P6-6)
+- [x] ATA SMART attributes and thresholds, NVMe health log, temperature and power-on hours, with a plain status and reasons (parsers tested on buffers laid out as the specs give them)
+- [~] Windows: NVMe log through the storage protocol query, ATA through SMART_RCV_DRIVE_DATA; on CI only the "not available" answer of a VHDX is checked (the runner has no real drive)
+- [x] Surface test with an exact bad-sector map and a time limit (partial results)
+- [x] Read benchmark (sequential and random 4 KiB); also run on a VHDX in CI
+- [ ] Secure erase (ATA Security Erase / NVMe Sanitize)
+- [ ] Health in the window
+- Exit: SMART matches a reference tool on real SATA and NVMe drives. **Not met**: no real drive was available; checking against CrystalDiskInfo or smartctl on your PCs is still to do.
 
 ## Phase 7: recovery
 - [ ] Quick and deep lost-partition scan

@@ -1384,6 +1384,10 @@ dependencies = [
 [[package]]
 name = "ferrodisk-health"
 version = "0.1.0"
+dependencies = [
+ "ferrodisk-core",
+ "serde",
+]
 
 [[package]]
 name = "ferrodisk-preos"
@@ -1425,6 +1429,7 @@ dependencies = [
  "ferrodisk-clone",
  "ferrodisk-core",
  "ferrodisk-fs",
+ "ferrodisk-health",
  "ferrodisk-pt",
  "ferrodisk-win",
  "serde_json",
@@ -1443,6 +1448,7 @@ dependencies = [
  "ferrodisk-clone",
  "ferrodisk-core",
  "ferrodisk-fs",
+ "ferrodisk-health",
  "ferrodisk-pt",
  "thiserror",
  "tracing",
