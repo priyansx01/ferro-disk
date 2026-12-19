@@ -238,7 +238,10 @@ fn clone(src: &Disk, tgt: &Disk, live: bool, between: impl FnOnce()) -> (u32, Ve
         .unwrap_or_else(|e| panic!("{e}"));
     drop(w.finish().unwrap());
     drop(sources);
-    eprintln!("from the disk instead of a snapshot: {:?}", reports.iter().map(|r| r.from_disk).collect::<Vec<_>>());
+    eprintln!(
+        "from the disk instead of a snapshot: {:?}",
+        reports.iter().map(|r| r.from_disk).collect::<Vec<_>>()
+    );
     vols.rescan().unwrap();
     let grown = p.target.part(p.grown.unwrap()).unwrap();
     vols.extend_fs(grown).unwrap_or_else(|e| panic!("{e}"));
