@@ -10,7 +10,7 @@
 
 use ferrodisk_core::guard::{Extent, SafeWriter, WriteError};
 use ferrodisk_core::io::{BlockDevice, BlockWrite};
-use ferrodisk_core::journal::{Journal, JournalError, State, Status, Store};
+use ferrodisk_core::journal::{Journal, JournalError, State, Status, Store, TableIds};
 use ferrodisk_core::manifest::TestRng;
 use ferrodisk_core::mover::{self, MoveError};
 use ferrodisk_core::plan::{ALIGN, FsType, Layout, Op, PartType, PlanPart, Style, WipeMethod};
@@ -184,19 +184,36 @@ pub fn apply<D: BlockWrite, V: Volumes, S: Store>(
     journal: &mut Journal<S>,
     progress: &Mutex<Progress>,
 ) -> Result<Layout, ExecError> {
-    let state = State {
+    let state = new_state(q, w.token().identity().device_path.clone(), original);
+    // A move's chunk hashes from an earlier, finished plan mustn't be
+    // mistaken for this one's.
+    journal.clear_hashes()?;
+    run_from(state, Some(original), w, vols, journal, progress, &mut |_| true)
+}
+
+fn new_state(q: &PendingQueue, disk: String, original: &PartitionTable) -> State {
+    let table_ids = match original {
+        PartitionTable::Mbr(m) => TableIds {
+            mbr_signature: Some(m.disk_signature),
+            mbr_boot_code: Some(m.boot_code.clone()),
+            gpt_disk_guid: None,
+        },
+        PartitionTable::Gpt(g) => TableIds {
+            gpt_disk_guid: Some(g.gpt.disk_guid.to_string()),
+            ..Default::default()
+        },
+        _ => TableIds::default(),
+    };
+    State {
         plan_id: q.plan_id(),
-        disk: w.token().identity().device_path.clone(),
+        disk,
         ops: q.ops().to_vec(),
         op_index: 0,
         status: Status::Running,
         copy: None,
         base: Some(q.base().clone()),
-    };
-    // A move's chunk hashes from an earlier, finished plan mustn't be
-    // mistaken for this one's.
-    journal.clear_hashes()?;
-    run_from(state, original, w, vols, journal, progress, &mut |_| true)
+        table_ids: Some(table_ids),
+    }
 }
 
 /// Whether the journal holds an Apply that didn't finish, and so should be
@@ -210,11 +227,12 @@ pub fn interrupted<S: Store>(journal: &mut Journal<S>) -> Option<State> {
 /// Carries on with an Apply that was cut short, from the operation it was
 /// doing. An interrupted move continues from its last finished chunk.
 ///
-/// `table` is the partition table read from the disk now; `w` must be
+/// `table` is the partition table read from the disk now, or `None` if a
+/// power cut left it unreadable (it is then rebuilt from the journal); `w` must be
 /// opened with a token for [`plan_extents_for`] the journal's base and
 /// operations, and the journal's plan id.
 pub fn resume<D: BlockWrite, V: Volumes, S: Store>(
-    table: &PartitionTable,
+    table: Option<&PartitionTable>,
     w: &mut SafeWriter<D>,
     vols: &mut V,
     journal: &mut Journal<S>,
@@ -228,7 +246,7 @@ pub fn resume<D: BlockWrite, V: Volumes, S: Store>(
 /// Like [`resume`], with a gate called between a move's chunks (tests use
 /// it to stop a move part-way, as a crash would).
 pub fn resume_gated<D: BlockWrite, V: Volumes, S: Store>(
-    table: &PartitionTable,
+    table: Option<&PartitionTable>,
     w: &mut SafeWriter<D>,
     vols: &mut V,
     journal: &mut Journal<S>,
@@ -249,17 +267,9 @@ pub fn apply_gated<D: BlockWrite, V: Volumes, S: Store>(
     progress: &Mutex<Progress>,
     gate: mover::Gate,
 ) -> Result<Layout, ExecError> {
-    let state = State {
-        plan_id: q.plan_id(),
-        disk: w.token().identity().device_path.clone(),
-        ops: q.ops().to_vec(),
-        op_index: 0,
-        status: Status::Running,
-        copy: None,
-        base: Some(q.base().clone()),
-    };
+    let state = new_state(q, w.token().identity().device_path.clone(), original);
     journal.clear_hashes()?;
-    run_from(state, original, w, vols, journal, progress, gate)
+    run_from(state, Some(original), w, vols, journal, progress, gate)
 }
 
 fn as_read(t: Table) -> PartitionTable {
@@ -275,10 +285,36 @@ fn as_read(t: Table) -> PartitionTable {
     }
 }
 
+/// The table as it should be before the interrupted step, rebuilt from the
+/// journal when the disk's own copy can't be read.
+fn rebuild_table(l: &Layout, ids: Option<&TableIds>) -> Result<PartitionTable, ExecError> {
+    tracing::warn!("the partition table couldn't be read; rebuilding it from the journal");
+    let mut t = layout::build(l, &PartitionTable::None)?;
+    if let Some(ids) = ids {
+        match &mut t {
+            Table::Mbr(m) => {
+                if let Some(s) = ids.mbr_signature {
+                    m.disk_signature = s;
+                }
+                if let Some(b) = &ids.mbr_boot_code {
+                    m.boot_code = b.clone();
+                }
+            }
+            Table::Gpt(g) => {
+                if let Some(guid) = ids.gpt_disk_guid.as_ref().and_then(|s| s.parse().ok()) {
+                    g.disk_guid = guid;
+                }
+            }
+            Table::None => {}
+        }
+    }
+    Ok(as_read(t))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_from<D: BlockWrite, V: Volumes, S: Store>(
     mut state: State,
-    table: &PartitionTable,
+    table: Option<&PartitionTable>,
     w: &mut SafeWriter<D>,
     vols: &mut V,
     journal: &mut Journal<S>,
@@ -291,7 +327,10 @@ fn run_from<D: BlockWrite, V: Volumes, S: Store>(
     for op in &ops[..state.op_index.min(ops.len())] {
         cur = ferrodisk_core::plan::simulate(&cur, op).expect("journalled ops simulate");
     }
-    let mut table_before = table.clone();
+    let mut table_before = match table {
+        Some(t) => t.clone(),
+        None => rebuild_table(&cur, state.table_ids.as_ref())?,
+    };
     for (i, op) in ops.iter().enumerate().skip(state.op_index) {
         if state.op_index != i {
             state.op_index = i;

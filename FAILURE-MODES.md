@@ -111,4 +111,4 @@ Design note: a move copies the partition's data chunk by chunk (16 MiB) in the o
 | P3-14 | The PC sleeps or shuts down during a long move (L9) | Planned: ShutdownBlockReasonCreate, SetThreadExecutionState and an AC-power check around Apply. Until then a cut-short move resumes from the journal | — | 3 | planned |
 | P3-15 | A volume can't be locked and the user isn't told which program holds it (L14) | Planned: Restart Manager list of the programs, with an offer to close them or use PreOS | — | 3 | planned |
 | P3-16 | Merging two partitions that both hold files | Not offered yet: it needs a file-level copier that keeps sparse files, streams, links and ACLs (L8). Split leaves the files in the first partition | — | 3 | planned |
-
+| P3-17 | A power cut while an MBR's EBR chain is rewritten leaves a chain that can't be read, so a resume can't read the table (found by the property test in CI) | The journal keeps the disk signature and boot code; when the table can't be read, resume rebuilds it from the journalled layout and rewrites it | `random_plans_survive_power_cuts` | 3 | tested |

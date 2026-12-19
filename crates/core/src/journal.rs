@@ -163,6 +163,17 @@ pub struct State {
     /// can be resumed after a restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<crate::plan::Layout>,
+    /// The disk's table identity when Apply started, so the table can be
+    /// rebuilt if a power cut left it unreadable (a torn EBR chain).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_ids: Option<TableIds>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableIds {
+    pub mbr_signature: Option<u32>,
+    pub mbr_boot_code: Option<Vec<u8>>,
+    pub gpt_disk_guid: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -362,6 +373,7 @@ mod tests {
             status: Status::Running,
             copy: None,
             base: None,
+            table_ids: None,
         }
     }
 

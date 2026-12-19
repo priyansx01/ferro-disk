@@ -118,11 +118,12 @@ fn resume(d: &Disk) -> Layout {
         .unwrap();
     let mut vols = WinVolumes::new(&token, rep.number);
     let mut raw = RawDisk::open_read(&d.phys).unwrap();
-    let table = read_table(&mut raw).unwrap();
+    let table = read_table(&mut raw).ok();
     drop(raw);
     let disk = RawDisk::open_write(&d.phys, &token).unwrap();
     let mut w = SafeWriter::open(disk, token, &rep.identity).unwrap();
-    let fin = exec::resume(&table, &mut w, &mut vols, &mut j, &progress()).unwrap_or_else(|e| panic!("{e}"));
+    let fin = exec::resume(table.as_ref(), &mut w, &mut vols, &mut j, &progress())
+        .unwrap_or_else(|e| panic!("{e}"));
     drop(w.finish().unwrap());
     assert_eq!(j.latest().unwrap().status, Status::Finished);
     std::thread::sleep(std::time::Duration::from_secs(2));

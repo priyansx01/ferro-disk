@@ -150,14 +150,21 @@ fn run(img: &Path) -> Result<(), String> {
     if let Some(s) = exec::interrupted(&mut j) {
         let base = s.base.clone().unwrap();
         let mut w = writer(img, &exec::plan_extents_for(&base, &s.ops), &s.plan_id);
-        let table = read_table(w.device()).map_err(|e| e.to_string())?;
+        let table = read_table(w.device()).ok();
         eprintln!(
             "resuming at op {} chunk {:?}",
             s.op_index,
             s.copy.as_ref().map(|c| c.done)
         );
-        exec::resume_gated(&table, &mut w, &mut NoVolumes, &mut j, &progress, &mut gate)
-            .map_err(|e| e.to_string())?;
+        exec::resume_gated(
+            table.as_ref(),
+            &mut w,
+            &mut NoVolumes,
+            &mut j,
+            &progress,
+            &mut gate,
+        )
+        .map_err(|e| e.to_string())?;
         w.finish().map_err(|e| e.to_string())?;
         return Ok(());
     }

@@ -277,6 +277,7 @@ mod tests {
             status: Status::Running,
             copy: Some(c),
             base: None,
+            table_ids: None,
         }
     }
 

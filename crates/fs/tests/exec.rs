@@ -385,19 +385,21 @@ fn run_with_cuts(
         let tok = Guard::new(Mode::Normal)
             .authorize(&id, &exec::plan_extents_for(&base, &ops), &plan)
             .unwrap();
+        // A cut in the middle of an EBR chain rewrite can leave the table
+        // unreadable; resume then rebuilds it from the journal.
         let now = if first {
-            table.clone()
+            Some(table.clone())
         } else {
-            read_table(&mut d).unwrap()
+            read_table(&mut d).ok()
         };
         let cut = cuts.next();
         let dev = FaultyDisk::new(d, cut.map_or(u64::MAX, |c| c.0), cut.is_some_and(|c| c.1));
         let mut w = SafeWriter::open(dev, tok, &id).unwrap();
         let mut vols = FakeVolumes::default();
         let r = if first {
-            exec::apply(q, &now, &mut w, &mut vols, &mut j, &progress())
+            exec::apply(q, now.as_ref().unwrap(), &mut w, &mut vols, &mut j, &progress())
         } else {
-            exec::resume(&now, &mut w, &mut vols, &mut j, &progress())
+            exec::resume(now.as_ref(), &mut w, &mut vols, &mut j, &progress())
         };
         d = w.device().clone().into_inner();
         match r {
