@@ -191,3 +191,12 @@ Design note: scanning only reads. A found partition goes back through the planne
 | P8-4 | Moving an app or folder breaks it (L7, L8) | Planned: copier that keeps sparse files, streams, hard links, reparse points and ACLs, never copies root-folder attributes, then a junction and known-folder update. Not built | — | 8 | planned |
 | P8-5 | NTFS to FAT32, dynamic to basic | Not offered: no safe in-place conversion is built. The planner refuses dynamic disks (P2-10) | — | 8 | planned |
 
+## Phase 9 pre-mortem (command line, logs, release)
+
+| # | Failure | Guard | Test | Phase | Status |
+| --- | --- | --- | --- | --- | --- |
+| P9-1 | The command line writes where the window wouldn't (a second, weaker path) | `plan --apply` goes through the same planner, queue, guard, journal and executor; without `--apply` nothing is written | `plan_shows_then_applies_a_move_on_a_harness_image`; `apply_outside_the_harness_is_refused` | 9 | tested |
+| P9-2 | There is no record of what happened when something goes wrong | `--log FILE` keeps every step the executor logs, appended | `plan_shows_then_applies_a_move_on_a_harness_image` | 9 | tested |
+| P9-3 | A user believes an unsupported operation is supported | The user guide lists what isn't supported; the planner refuses those operations with a reason | — | 9 | planned |
+| P9-4 | An unsigned or broken installer | Release steps are written down (docs/RELEASE.md) but not run: no certificate yet | — | 9 | planned |
+
