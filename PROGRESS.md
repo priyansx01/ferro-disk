@@ -10,18 +10,18 @@ Legend: **[x]** built and tested (tests pass on Linux, or in Windows CI where no
 - [x] Pre-mortem written and added to FAILURE-MODES.md (P0-1 to P0-13)
 - [x] Cargo workspace with all 11 crates, `xtask` and `tests`; `unsafe_code = "forbid"` everywhere except `win`, where every `unsafe` block needs a `SAFETY:` comment (clippy denies it otherwise)
 - [x] CI: Linux job (fmt, clippy, tests, release build with `physical-writes`), Windows job (build, clippy, tests), and a `vhdx` job; failures show up as annotations on the pull request
-- [~] Spike: attach and detach a VHDX on a hosted Windows runner (the `vhdx` CI job)
+- [x] Spike: attach and detach a VHDX on a hosted Windows runner (the `vhdx` CI job passes)
 - [x] `core::guard`: `Guard::authorize`, `WriteToken`, `SafeWriter`, refusal reasons; writes need a `WriteProof` only the guard can make
 - [x] Physical-disk path compiled only in release builds with `physical-writes`; compile-fail test for debug
-- [~] `xtask vhdx create | attach | partition | fill | verify | detach | delete | cleanup | roundtrip` (fill and verify also work on any folder, on any OS)
+- [x] `xtask vhdx create | attach | partition | fill | verify | detach | delete | cleanup | roundtrip` (tested in the `vhdx` CI job; fill and verify also work on any folder, on any OS)
 - [x] Hash manifest: BLAKE3 per file and per 1 MiB block, plus raw-range block manifests
 - [x] FAILURE-MODES.md complete; lint test that every named test exists
 - [x] Brought forward from Phase 2 because the harness needs it: `pt` crate reads and writes GPT (both copies, CRCs) and MBR with EBR chains, checked against tables written by util-linux sfdisk, with a power-cut test for the GPT writer
-- Exit: debug build cannot write a physical disk (**met**: compile-fail test and refusal test). 1 GiB VHDX with 1,000 files round-trips with a clean manifest check (**[~]** the `vhdx` CI job runs it; see the pull request's checks for the result)
+- Exit: debug build cannot write a physical disk (**met**: compile-fail test and refusal test). 1 GiB VHDX with 1,000 files (218 MiB of data) round-trips with a clean manifest check, before and after re-attaching (**met** in the `vhdx` CI job on `windows-latest`, 19 Dec 2026)
 
 Notes:
 - Built and tested on Linux: everything in `core`, `pt`, the harness's fill and verify, and the FAILURE-MODES lint.
-- Windows-only code (`win`, the VHDX side of `xtask`) is written against the `windows` 0.62.2 crate, compiles and passes clippy for `x86_64-pc-windows-msvc`, and runs in CI on `windows-latest`. It hasn't run on a real Windows PC yet.
+- Windows-only code (`win`, the VHDX side of `xtask`) is written against the `windows` 0.62.2 crate and passes its VHDX tests on GitHub's `windows-latest` runners (Windows Server, elevated). It hasn't run on a Windows 10 or 11 desktop PC yet.
 
 ## Phase 1: read-only view
 - [ ] Disk, partition and volume enumeration (SetupAPI, IOCTLs, MSFT_* WMI classes)

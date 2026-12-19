@@ -2,7 +2,7 @@
 
 Every known way a partition manager loses data, hangs, confuses the user or leaves a machine unbootable, each mapped to a guard in code and a test that proves it. Update this file in every phase: the pre-mortem adds rows before any code is written, and a lint test (Phase 0) fails if a named test does not exist.
 
-Status: **planned** (no code yet), **guarded** (code and test exist, but the test only runs on Windows and hasn't been seen passing yet), **tested** (test passes in CI). The lint test `failure_modes_tests_exist` fails if a guarded or tested row names a test that doesn't exist.
+Status: **planned** (no code yet), **guarded** (code and test exist, but the test only runs on Windows and hasn't been seen passing yet), **tested** (test passes in CI; Windows-only tests run on GitHub's `windows-latest` runners). The lint test `failure_modes_tests_exist` fails if a guarded or tested row names a test that doesn't exist.
 
 ## Lessons from existing tools
 
@@ -45,13 +45,13 @@ Status: **planned** (no code yet), **guarded** (code and test exist, but the tes
 
 | # | Failure | Guard | Test | Phase | Status |
 | --- | --- | --- | --- | --- | --- |
-| P0-1 | Harness writes to a real disk after disk numbers shift | Address disks only by the path `GetVirtualDiskPhysicalPath` returns for the attached handle, never by number; then check the disk at that path is backed by the expected file | `harness_handle_survives_disk_renumbering` | 0 | guarded |
-| P0-2 | Bus-type check fooled by an odd device | A disk is `Virtual` only if its bus is `BusTypeFileBackedVirtual` *and* `GetStorageDependencyInformation` names its file; the guard then requires that file to be inside a `ferrodisk-harness` folder (absolute path, no `..`) | `guard_virtual_requires_file_backed_and_temp_path`; `harness_vhdx_is_identified_as_virtual_in_harness` | 0 | guarded |
-| P0-3 | Leftover attached VHDX confuses later tests | RAII handle detaches on drop; `xtask vhdx cleanup` at start and end of CI | `vhdx_detaches_on_panic` | 0 | guarded |
+| P0-1 | Harness writes to a real disk after disk numbers shift | Address disks only by the path `GetVirtualDiskPhysicalPath` returns for the attached handle, never by number; then check the disk at that path is backed by the expected file | `harness_handle_survives_disk_renumbering` | 0 | tested |
+| P0-2 | Bus-type check fooled by an odd device | A disk is `Virtual` only if its bus is `BusTypeFileBackedVirtual` *and* `GetStorageDependencyInformation` names its file; the guard then requires that file to be inside a `ferrodisk-harness` folder (absolute path, no `..`) | `guard_virtual_requires_file_backed_and_temp_path`; `harness_vhdx_is_identified_as_virtual_in_harness` | 0 | tested |
+| P0-3 | Leftover attached VHDX confuses later tests | RAII handle detaches on drop; `xtask vhdx cleanup` at start and end of CI | `vhdx_detaches_on_panic` | 0 | tested |
 | P0-4 | Manifest misses corruption | BLAKE3 per file and per 1 MiB block of each file; `BlockManifest` does the same for raw disk ranges | `manifest_detects_flipped_bit`; `block_manifest_detects_flipped_bit` | 0 | tested |
-| P0-5 | CI cannot attach VHDX | `vhdx` CI job on `windows-latest` runs the VHDX tests and a 1 GiB, 1,000-file roundtrip; self-hosted runner if it fails | `vhdx_roundtrip_1000_files` | 0 | guarded |
-| P0-6 | Harness or app not elevated | `xtask` checks elevation first with a plain message; the app's `requireAdministrator` manifest comes with the GUI in Phase 1 | `not_elevated_message` | 0 | guarded |
-| P0-7 | GPUI minor release breaks build | `gpui =0.3.0`, `windows =0.62.2` pinned, toolchain pinned to Rust 1.100.1 in `rust-toolchain.toml`, committed `Cargo.lock` | CI build on Linux and Windows | 0 | guarded |
+| P0-5 | CI cannot attach VHDX | `vhdx` CI job on `windows-latest` runs the VHDX tests and a 1 GiB, 1,000-file roundtrip; self-hosted runner if it fails | `vhdx_roundtrip_1000_files` | 0 | tested |
+| P0-6 | Harness or app not elevated | `xtask` checks elevation first with a plain message; the app's `requireAdministrator` manifest comes with the GUI in Phase 1 | `not_elevated_message` | 0 | tested |
+| P0-7 | GPUI minor release breaks build | `gpui =0.3.0`, `windows =0.62.2` pinned, toolchain pinned to Rust 1.100.1 in `rust-toolchain.toml`, committed `Cargo.lock` | CI build on Linux and Windows | 0 | tested |
 | P0-8 | This file drifts from the code | Lint test parses this file and checks each named test exists | `failure_modes_tests_exist`; `lint_catches_a_missing_test` | 0 | tested |
 | P0-9 | Code outside the guard writes a sector | `BlockWrite::write_at` needs a `WriteProof`, which only `ferrodisk-core` can construct, and only `SafeWriter` holds one | `write_proof_cannot_be_forged` (trybuild compile-fail) | 0 | tested |
 | P0-10 | A crash while the partition table is rewritten leaves no valid table | GPT writer writes the backup copy first, flushes, then the primary; EBR chains are written before sector 0 | `gpt_torn_write_leaves_a_valid_copy` (power cut at every write, torn and clean, 512 and 4096-byte sectors) | 0 | tested |
