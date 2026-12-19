@@ -45,11 +45,11 @@ Notes:
 - [x] Journal: two hashed slots plus a staging area, crash-safe
 - [x] Progress that never goes backwards, with a heartbeat
 - [x] Platform-free executor: table writes and wipes through the guard, file-system work through a `Volumes` trait; property test on disks full of random data
-- [~] Windows `Volumes`: lock/dismount, format (PowerShell `Format-Volume` for now), label, letter, NTFS shrink (`FSCTL_SHRINK_VOLUME`) and extend (`FSCTL_EXTEND_VOLUME`); tested on VHDX in CI
+- [x] Windows `Volumes`: lock/dismount, format (PowerShell `Format-Volume` for now), label, letter, NTFS shrink (`FSCTL_SHRINK_VOLUME`) and extend (`FSCTL_EXTEND_VOLUME`); tested on VHDX in CI
 - [x] Operations: create, delete, format, label, letter, NTFS shrink/extend, initialise, wipe (zero, random, DoD 3-pass), hide, set active, type ID
 - [~] Dependency scan: env vars, PATH, known folders, services, page files, WSL, installed programs (matching tested on Linux, gathering tested in Windows CI); not yet shown before delete in the window
 - [ ] `ferrodisk` command-line operations (planned with Phase 9's CLI parity)
-- Exit: every operation passes its VHDX test with hashes and clean chkdsk (**see the `vhdx` job** for `vhdx_ops`); planner proptest holds for 10,000 cases (**met**)
+- Exit: every operation passes its VHDX test with hashes and clean chkdsk (**met** in the `vhdx` CI job on `windows-latest`, 19 Dec 2026: all four `vhdx_ops` tests pass, including chkdsk; the first run found two bugs, fixed in this branch); planner proptest holds for 10,000 cases (**met**)
 
 Notes:
 - Gutmann 35-pass wipe isn't offered; DoD 3-pass is the strongest so far.
