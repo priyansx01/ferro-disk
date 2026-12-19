@@ -150,7 +150,17 @@ fn chkdsk_clean(path: &Path) {
     );
 }
 
+/// The test files' folder on volume `c:`. Files go in a folder, not the
+/// volume's root, because the root's System Volume Information can't be
+/// read.
 fn root(c: char) -> PathBuf {
+    let p = PathBuf::from(format!("{c}:\\ferrodisk-test"));
+    let _ = std::fs::create_dir_all(&p);
+    p
+}
+
+/// The volume root, for chkdsk.
+fn vol(c: char) -> PathBuf {
     PathBuf::from(format!("{c}:\\"))
 }
 
@@ -165,7 +175,8 @@ fn same_files(want: &Manifest, at: &Path, when: &str) {
 fn vhdx_move_ntfs_interrupted_and_resumed() {
     let d = attach_fresh("mv-ntfs", 1024 * MIB);
     let dir = harness_dir().unwrap();
-    let mnt = win::partition(&dir, d.name).unwrap();
+    let mnt = win::partition(&dir, d.name).unwrap().join("ferrodisk-test");
+    std::fs::create_dir_all(&mnt).unwrap();
     fill_dir(&mnt, 300, 120 * MIB, 11).unwrap();
     let want = Manifest::build(&mnt).unwrap();
     let letter = free_letters(1)[0];
@@ -214,7 +225,7 @@ fn vhdx_move_ntfs_interrupted_and_resumed() {
     assert_eq!(info.partitions[0].start, start + 96 * MIB);
     assert_eq!(info.partitions[0].letter(), Some(format!("{letter}:")));
     same_files(&want, &root(letter), "after the resumed move");
-    chkdsk_clean(&root(letter));
+    chkdsk_clean(&vol(letter));
     // And back to where it was, front to back, in one go.
     apply(&d, |l| {
         vec![Op::Move {
@@ -223,7 +234,7 @@ fn vhdx_move_ntfs_interrupted_and_resumed() {
         }]
     });
     same_files(&want, &root(letter), "after moving back");
-    chkdsk_clean(&root(letter));
+    chkdsk_clean(&vol(letter));
 }
 
 #[test]
@@ -265,13 +276,13 @@ fn vhdx_convert_mbr_gpt_and_back_keeps_files() {
     assert_eq!(info.partitions.len(), 2);
     same_files(&wa, &root(a), "after converting to GPT");
     same_files(&wb, &root(b), "after converting to GPT");
-    chkdsk_clean(&root(a));
+    chkdsk_clean(&vol(a));
     apply(&d, |_| vec![Op::ConvertStyle { to: Style::Mbr }]);
     let (info, ..) = read(&d);
     assert_eq!(info.style, TableStyle::Mbr);
     same_files(&wa, &root(a), "after converting back to MBR");
     same_files(&wb, &root(b), "after converting back to MBR");
-    chkdsk_clean(&root(b));
+    chkdsk_clean(&vol(b));
 }
 
 #[test]
@@ -318,7 +329,7 @@ fn vhdx_logical_to_primary_keeps_files() {
     let p = info.partitions.iter().find(|p| p.start == 203 * MIB).unwrap();
     assert!(p.number <= 4, "now a primary: {p:?}");
     same_files(&want, &root(letter), "after making it primary");
-    chkdsk_clean(&root(letter));
+    chkdsk_clean(&vol(letter));
     // And the other way: the first primary can't become logical (no room for
     // an EBR before it), but the planner says so before anything is written.
     let (info, letters, g) = read(&d);
