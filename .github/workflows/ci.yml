@@ -49,6 +49,14 @@ jobs:
         run: .github/scripts/run.sh "clippy (windows)" cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: .github/scripts/run.sh "test (windows)" cargo test --workspace
+      - name: Upload the read-only app (debug build; it can't write to real disks)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ferrodisk-debug-windows
+          path: |
+            target/debug/ferrodisk-gui.exe
+            target/debug/ferrodisk.exe
+          retention-days: 14
 
   vhdx:
     name: VHDX integration (Windows, elevated)

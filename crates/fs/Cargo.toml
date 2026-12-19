@@ -1,12 +1,18 @@
 [package]
 name = "ferrodisk-fs"
-description = "Ferrodisk file-system boot sectors and read-only parsing (platform-free)"
+description = "Ferrodisk file-system detection, boot-sector parsing and the read-only disk inventory (platform-free)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+ferrodisk-core.workspace = true
+ferrodisk-pt.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
 
 [lints]
 workspace = true

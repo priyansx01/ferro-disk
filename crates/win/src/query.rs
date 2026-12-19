@@ -199,27 +199,30 @@ pub(crate) fn volume_mount_path(volume: &str) -> Option<String> {
 
 /// Disk numbers holding the volume Windows runs from.
 pub fn system_disk_numbers() -> Result<Vec<u32>> {
-    let mut dir = vec![0u16; 512];
-    // SAFETY: `dir` is a live buffer whose length is passed with it.
-    let n = unsafe { GetSystemWindowsDirectoryW(Some(&mut dir)) } as usize;
-    if n == 0 || n >= dir.len() {
-        return Err(WinError::Other("GetSystemWindowsDirectoryW failed".into()));
-    }
-    let mut mount = vec![0u16; 512];
-    // SAFETY: `dir` is NUL-terminated (written by the call above); `mount`
-    // is a live buffer with its length.
-    unsafe { GetVolumePathNameW(PCWSTR(dir.as_ptr()), &mut mount) }
-        .map_err(|e| WinError::from_win("GetVolumePathNameW", e))?;
-    let mut vol = vec![0u16; 64];
-    // SAFETY: `mount` is NUL-terminated; `vol` is a live buffer.
-    unsafe { GetVolumeNameForVolumeMountPointW(PCWSTR(mount.as_ptr()), &mut vol) }
-        .map_err(|e| WinError::from_win("GetVolumeNameForVolumeMountPointW", e))?;
-    let name = from_wide(&vol);
-    volume_disk_numbers(&name)
+    volume_disk_numbers(&windows_volume()?)
 }
 
 /// Disk numbers a volume (given as `\\?\Volume{...}\`) lives on.
 pub fn volume_disk_numbers(volume: &str) -> Result<Vec<u32>> {
+    let mut v = Vec::new();
+    for e in volume_extents(volume)? {
+        if !v.contains(&e.disk) {
+            v.push(e.disk);
+        }
+    }
+    Ok(v)
+}
+
+/// One piece of a volume on a disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Extent {
+    pub disk: u32,
+    pub offset: u64,
+    pub len: u64,
+}
+
+/// Where a volume (given as `\\?\Volume{...}\`) lives.
+pub fn volume_extents(volume: &str) -> Result<Vec<Extent>> {
     let path = volume.trim_end_matches('\\');
     let h = raw::open_volume_read(path)?;
     // IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: VOLUME_DISK_EXTENTS with one
@@ -241,11 +244,61 @@ pub fn volume_disk_numbers(volume: &str) -> Result<Vec<u32>> {
             break;
         }
         let e: DISK_EXTENT = ioctl::read_struct(&out[off..]);
-        if !v.contains(&e.DiskNumber) {
-            v.push(e.DiskNumber);
-        }
+        v.push(Extent {
+            disk: e.DiskNumber,
+            offset: e.StartingOffset as u64,
+            len: e.ExtentLength as u64,
+        });
     }
     Ok(v)
+}
+
+/// The volume GUID path (`\\?\Volume{...}\`) of the running Windows.
+pub fn windows_volume() -> Result<String> {
+    let mut dir = vec![0u16; 512];
+    // SAFETY: `dir` is a live buffer whose length is passed with it.
+    let n = unsafe { GetSystemWindowsDirectoryW(Some(&mut dir)) } as usize;
+    if n == 0 || n >= dir.len() {
+        return Err(WinError::Other("GetSystemWindowsDirectoryW failed".into()));
+    }
+    let mut mount = vec![0u16; 512];
+    // SAFETY: `dir` is NUL-terminated; `mount` is a live buffer.
+    unsafe { GetVolumePathNameW(PCWSTR(dir.as_ptr()), &mut mount) }
+        .map_err(|e| WinError::from_win("GetVolumePathNameW", e))?;
+    let mut vol = vec![0u16; 64];
+    // SAFETY: `mount` is NUL-terminated; `vol` is a live buffer.
+    unsafe { GetVolumeNameForVolumeMountPointW(PCWSTR(mount.as_ptr()), &mut vol) }
+        .map_err(|e| WinError::from_win("GetVolumeNameForVolumeMountPointW", e))?;
+    Ok(from_wide(&vol))
+}
+
+/// The disk the firmware started Windows from: the disk holding the
+/// partition named in `HKLM\SYSTEM\Setup\SystemPartition`.
+pub fn boot_disk_number() -> Result<u32> {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+    let key = to_wide("SYSTEM\\Setup");
+    let val = to_wide("SystemPartition");
+    let mut buf = vec![0u16; 260];
+    let mut bytes = (buf.len() * 2) as u32;
+    // SAFETY: key and value names are NUL-terminated; `buf` is a live
+    // buffer of `bytes` bytes, and `bytes` is an in/out pointer.
+    let rc = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(val.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut bytes),
+        )
+    };
+    if rc != windows::Win32::Foundation::ERROR_SUCCESS {
+        return Err(WinError::from_code("RegGetValueW(SystemPartition)", rc));
+    }
+    let dev = from_wide(&buf); // like \Device\HarddiskVolume1
+    let h = raw::open_volume_read(&format!("\\\\?\\GLOBALROOT{dev}"))?;
+    device_number(&h)
 }
 
 /// Everything about one disk, read just now.

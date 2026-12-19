@@ -122,3 +122,125 @@ fn not_elevated_message() {
         "CI runs elevated"
     );
 }
+
+#[test]
+#[ignore = "attaches VHDX files; run elevated on Windows with --ignored"]
+fn device_change_triggers_refresh() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let path = fresh("it-devchange", 64 * MIB);
+    let seen = Arc::new(AtomicBool::new(false));
+    let flag = seen.clone();
+    let _w =
+        ferrodisk_win::devwatch::DeviceWatcher::start(move || flag.store(true, Ordering::SeqCst)).unwrap();
+    let mut vd = VirtualDisk::open(&path).unwrap();
+    vd.attach(false).unwrap();
+    let start = std::time::Instant::now();
+    while !seen.load(Ordering::SeqCst) && start.elapsed() < std::time::Duration::from_secs(15) {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(
+        seen.load(Ordering::SeqCst),
+        "no device-change notification after attaching a VHDX"
+    );
+    drop(vd);
+    win::delete(&harness_dir().unwrap(), "it-devchange").unwrap();
+}
+
+#[test]
+#[ignore = "attaches VHDX files; run elevated on Windows with --ignored"]
+fn read_handle_cannot_write() {
+    use ferrodisk_core::guard::{Extent, Guard, Mode, SafeWriter};
+    let path = fresh("it-readonly", 64 * MIB);
+    let mut vd = VirtualDisk::open(&path).unwrap();
+    vd.attach(false).unwrap();
+    let phys = vd.physical_path().unwrap();
+    let rep = query::identify(&phys).unwrap();
+    let token = Guard::new(Mode::Normal)
+        .authorize(&rep.identity, &[Extent::new(0, MIB)], "it")
+        .unwrap();
+    // Even with a token, a handle opened by the read-only path can't write.
+    let disk = RawDisk::open_read(&phys).unwrap();
+    let mut w = SafeWriter::open(disk, token, &rep.identity).unwrap();
+    assert!(w.write_at(0, &[1u8; 512]).is_err());
+    drop(w);
+    drop(vd);
+    win::delete(&harness_dir().unwrap(), "it-readonly").unwrap();
+}
+
+#[test]
+#[ignore = "attaches VHDX files; run elevated on Windows with --ignored"]
+fn inventory_lists_harness_vhdx() {
+    let dir = harness_dir().unwrap();
+    let name = "it-inventory";
+    let _ = win::detach(&dir, name);
+    win::delete(&dir, name).unwrap();
+    win::create(&dir, name, 256 * MIB, 512).unwrap();
+    let phys = win::attach(&dir, name).unwrap();
+    let mount = win::partition(&dir, name).unwrap();
+    std::fs::write(mount.join("hello.txt"), vec![7u8; 3 * MIB as usize]).unwrap();
+    let snap = ferrodisk_win::inventory::snapshot(1);
+    let d = snap
+        .disks
+        .iter()
+        .find(|d| d.path.eq_ignore_ascii_case(&phys))
+        .unwrap_or_else(|| panic!("{phys} not listed; errors: {:?}", snap.errors));
+    assert_eq!(d.style, ferrodisk_core::model::TableStyle::Gpt);
+    assert_eq!(d.partitions.len(), 1);
+    let p = &d.partitions[0];
+    assert_eq!(p.fs, "NTFS");
+    assert_eq!(p.label, "FDTEST");
+    assert!(p.used_bytes.unwrap() >= 3 * MIB, "{p:?}");
+    assert!(!d.flags.system && !d.flags.boot);
+    // The system disk is flagged.
+    assert!(
+        snap.disks.iter().any(|d| d.flags.system),
+        "no disk flagged as the Windows disk"
+    );
+    win::detach(&dir, name).unwrap();
+    win::delete(&dir, name).unwrap();
+}
+
+#[test]
+#[ignore = "needs an elevated Windows session"]
+fn inventory_matches_get_partition() {
+    // Stand-in for "matches Disk Management": compare every partition's
+    // offset and size with what Windows' own Get-Partition reports.
+    let out = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "@(Get-Partition | Where-Object { $_.MbrType -ne 5 -and $_.MbrType -ne 15 } | Select-Object DiskNumber,Offset,Size) | ConvertTo-Json -Compress",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let mut windows: Vec<(u64, u64, u64)> = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["DiskNumber"].as_u64().unwrap(),
+                p["Offset"].as_u64().unwrap(),
+                p["Size"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    let snap = ferrodisk_win::inventory::snapshot(1);
+    assert!(snap.errors.is_empty(), "{:?}", snap.errors);
+    let mut ours: Vec<(u64, u64, u64)> = snap
+        .disks
+        .iter()
+        .flat_map(|d| {
+            d.partitions
+                .iter()
+                .map(move |p| (d.number as u64, p.start, p.len))
+        })
+        .collect();
+    windows.sort();
+    ours.sort();
+    assert_eq!(ours, windows);
+}

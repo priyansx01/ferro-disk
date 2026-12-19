@@ -11,17 +11,25 @@ ferrodisk-core.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+ferrodisk-fs.workspace = true
+ferrodisk-pt.workspace = true
+
 [target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_Storage_Vhd",
     "Win32_System_IO",
     "Win32_System_Ioctl",
+    "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
 ]
 
 # This crate holds all of Ferrodisk's unsafe code, so it can't inherit the

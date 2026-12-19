@@ -11,6 +11,12 @@ name = "ferrodisk-gui"
 path = "src/main.rs"
 
 [dependencies]
+ferrodisk-core.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+ferrodisk-win.workspace = true
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
 
 [lints]
 workspace = true

@@ -43,3 +43,35 @@ pub fn require_elevated() -> Result<()> {
         Err(WinError::Other(NOT_ELEVATED_MESSAGE.into()))
     }
 }
+
+/// Starts this program again with administrator rights (Windows shows its
+/// UAC prompt) and returns `true` if the new copy started. Used by the
+/// window instead of a `requireAdministrator` manifest, because GPUI already
+/// embeds its own manifest and an executable can only carry one.
+pub fn relaunch_elevated() -> bool {
+    use crate::wide::to_wide;
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::PCWSTR;
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let verb = to_wide("runas");
+    let file = to_wide(exe.as_os_str());
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let params = to_wide(args.join(" "));
+    // SAFETY: all strings are NUL-terminated and outlive the call; no
+    // window handle or working folder is passed.
+    let h = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(verb.as_ptr()),
+            PCWSTR(file.as_ptr()),
+            PCWSTR(params.as_ptr()),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Values above 32 mean success.
+    h.0 as usize > 32
+}

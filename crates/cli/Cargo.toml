@@ -11,6 +11,15 @@ name = "ferrodisk"
 path = "src/main.rs"
 
 [dependencies]
+anyhow.workspace = true
+clap.workspace = true
+ferrodisk-core.workspace = true
+ferrodisk-fs.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+ferrodisk-win.workspace = true
+
 
 [lints]
 workspace = true
