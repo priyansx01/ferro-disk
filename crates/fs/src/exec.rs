@@ -506,11 +506,10 @@ fn step<D: BlockWrite, V: Volumes, S: Store>(
                 ctx.journal.record(ctx.state)?;
             }
             // 4. The table points at the new place, with the real type.
+            // (If Windows doesn't give the volume its letter back, the
+            // end of the Apply does.)
             write_table(w, &table()?)?;
             vols.rescan()?;
-            if new.letter.is_some() {
-                vols.set_letter(new, None)?;
-            }
         }
         Op::ConvertStyle { to } => {
             for p in &before.parts {
@@ -529,12 +528,9 @@ fn step<D: BlockWrite, V: Volumes, S: Store>(
                 w.write_at(len - 33 * ss, &zeros)?;
                 w.flush()?;
             }
+            // Letters Windows doesn't give back are set at the end of the
+            // Apply.
             vols.rescan()?;
-            for p in &after.parts {
-                if p.letter.is_some() {
-                    vols.set_letter(p, None)?;
-                }
-            }
         }
     }
     Ok(())

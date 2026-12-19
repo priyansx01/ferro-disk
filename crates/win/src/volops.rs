@@ -179,6 +179,14 @@ impl Volumes for WinVolumes {
         }
         if let Some(c) = part.letter {
             let vol = self.volume(part)?;
+            let want = format!("{c}:\\");
+            if volumes::describe(&vol)
+                .mount_paths
+                .iter()
+                .any(|m| m.eq_ignore_ascii_case(&want))
+            {
+                return Ok(()); // already there
+            }
             let mp = to_wide(format!("{c}:\\"));
             let v = to_wide(&vol);
             // SAFETY: NUL-terminated strings that outlive the call.
