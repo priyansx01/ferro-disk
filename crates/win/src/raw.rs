@@ -246,8 +246,12 @@ impl BlockWrite for RawDisk {
         // SAFETY: `buf` is a live slice whose length WriteFile takes from the
         // slice; synchronous handle, so `ov` and `done` only need to outlive
         // the call.
-        unsafe { WriteFile(self.h.raw(), Some(buf), Some(&mut done), Some(&mut ov)) }
-            .map_err(|e| IoError::os(format!("write {}", self.path), io_error(e)))?;
+        unsafe { WriteFile(self.h.raw(), Some(buf), Some(&mut done), Some(&mut ov)) }.map_err(|e| {
+            IoError::os(
+                format!("write {} at byte {offset} for {} bytes", self.path, buf.len()),
+                io_error(e),
+            )
+        })?;
         if done as usize != buf.len() {
             return Err(IoError::os(
                 format!("write {}", self.path),

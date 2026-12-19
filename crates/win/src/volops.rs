@@ -154,10 +154,14 @@ impl Volumes for WinVolumes {
     }
 
     fn rescan(&mut self) -> std::result::Result<(), ExecError> {
-        self.held.clear(); // unlocks
+        // Keep the locked volumes dismounted while Windows reads the new
+        // table: unlocked first, NTFS mounts again at once and a volume
+        // Windows then removes can stay mounted out of sight, blocking
+        // writes to its sectors.
         let d = RawDisk::open_read(&self.disk_path).map_err(e)?;
         d.update_properties().map_err(e)?;
         std::thread::sleep(Duration::from_millis(500));
+        self.held.clear(); // unlocks
         Ok(())
     }
 

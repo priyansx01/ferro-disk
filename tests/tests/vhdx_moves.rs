@@ -97,9 +97,31 @@ fn apply_gated(d: &Disk, make: impl Fn(&Layout) -> Vec<Op>, chunks: u64) -> Resu
     let r = exec::apply_gated(&q, &table, &mut w, &mut vols, &mut j, &progress(), &mut |k| {
         k < chunks
     });
+    if let Err(err) = &r
+        && !matches!(err, ExecError::Step { source, .. } if matches!(**source, ExecError::Move(mover::MoveError::Stopped { .. })))
+    {
+        eprintln!("apply failed: {err}\n{}", volumes_on(rep.number));
+    }
     drop(w);
     std::thread::sleep(std::time::Duration::from_secs(2));
     r
+}
+
+/// Every volume Windows lists on disk `number`, with its extents, file
+/// system and mount paths, for a failure message.
+fn volumes_on(number: u32) -> String {
+    let mut out = format!("volumes on disk {number}:");
+    for v in ferrodisk_win::volumes::list().unwrap_or_default() {
+        let ext = query::volume_extents(&v.guid_path).unwrap_or_default();
+        if v.disk_numbers.contains(&number) || ext.iter().any(|x| x.disk == number) {
+            let ext: Vec<_> = ext.iter().map(|x| (x.offset, x.len)).collect();
+            out += &format!(
+                "\n  {} fs={:?} mounts={:?} extents={ext:?}",
+                v.guid_path, v.file_system, v.mount_paths
+            );
+        }
+    }
+    out
 }
 
 fn apply(d: &Disk, make: impl Fn(&Layout) -> Vec<Op>) -> Layout {
