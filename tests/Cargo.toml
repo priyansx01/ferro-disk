@@ -1,0 +1,20 @@
+[package]
+name = "ferrodisk-tests"
+description = "Ferrodisk workspace-wide checks and VHDX integration tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+ferrodisk-core.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+ferrodisk-pt.workspace = true
+ferrodisk-win.workspace = true
+xtask = { path = "../xtask" }
+
+[lints]
+workspace = true

@@ -1,0 +1,27 @@
+[package]
+name = "ferrodisk-core"
+description = "Ferrodisk disk model, safety guard, planner, simulator, queue and journal (platform-free)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Allows writes to physical disks. Has no effect in debug builds: the physical
+# write path is compiled only when `debug_assertions` is off AND this is on.
+physical-writes = []
+
+[dependencies]
+blake3.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
+trybuild.workspace = true
+
+[lints]
+workspace = true

@@ -2,7 +2,7 @@
 
 Ferrodisk is a Windows 10/11 disk and partition manager written in Rust, with a GPU-accelerated desktop UI built on [GPUI](https://github.com/zed-industries/zed). It aims at the scope of commercial partition managers: create, resize, move and merge partitions, MBR↔GPT conversion, disk clone and OS migration, recovery, wiping and health checks.
 
-> **Status:** planning. No code yet. Phase 0 (workspace, safety guard, VHDX test harness) starts once the plan is approved. See [PROGRESS.md](PROGRESS.md).
+> **Status:** early development. Nothing here is ready to use on real disks; development builds can't write to one at all. See [PROGRESS.md](PROGRESS.md) for what is built and tested.
 
 ## Golden rule: never lose user data
 
@@ -55,20 +55,42 @@ A crate may depend on any layer below it, never above: apps (`gui`, `cli`, `preo
 
 Versions were checked on crates.io on 19 December 2026.
 
-## Building (from Phase 0)
+## Building
+
+The toolchain is pinned in `rust-toolchain.toml` (Rust 1.100.1); `rustup` installs it on first build.
 
 ```powershell
-# elevated PowerShell on Windows 10/11
+# Any OS: the platform-free crates build and test anywhere
 cargo build
-cargo clippy -- -D warnings
-cargo test
-cargo xtask vhdx create --size 1GiB --out target\vhdx\t1.vhdx
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+
+# Elevated PowerShell on Windows 10/11: the VHDX test harness
+cargo xtask vhdx create --name t1 --size 1GiB
+cargo xtask vhdx attach --name t1
+cargo xtask vhdx partition --name t1     # GPT + NTFS, mounted at target\ferrodisk-harness\mnt\t1
+cargo xtask vhdx fill --name t1 --files 1000
+cargo xtask vhdx verify --name t1
+cargo xtask vhdx detach --name t1
+cargo xtask vhdx delete --name t1
+cargo xtask vhdx roundtrip               # all of the above, twice, as one check
+cargo xtask vhdx cleanup                 # detach and delete every test disk
+
+# VHDX integration tests (they attach disks, so they're opt-in)
+cargo test -p ferrodisk-tests --test vhdx -- --ignored --test-threads=1
 ```
+
+Test disks live in `target\ferrodisk-harness` (or `%FERRODISK_HARNESS%`, which must also be a folder named `ferrodisk-harness`). That folder is the only place a development build's safety guard allows writes.
 
 ## Contributing
 
 Work happens in phases (see [PROGRESS.md](PROGRESS.md) and [docs/MILESTONES.md](docs/MILESTONES.md)). Each phase starts with a pre-mortem added to FAILURE-MODES.md, and ends only when build, clippy and tests are green.
 
-## Licence
+## Decisions still open
 
-To be decided.
+- **Licence:** not chosen yet, so the repository has no licence file. That is the owner's call.
+- **Repository visibility and name:** left as they are.
+
+## Defaults that can be changed
+
+- **Journal location** (for crash-safe moves, Phase 3): a file under `%ProgramData%\Ferrodisk\journal\` on a volume the operation doesn't touch. If every volume is touched, the operation is refused with a reason until PreOS support (Phase 5) offers another place.

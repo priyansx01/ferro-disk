@@ -2,4 +2,4 @@
 **/*.rs.bk
 *.vhdx
 *.vhd
-/xtask/out/
+/ferrodisk-harness

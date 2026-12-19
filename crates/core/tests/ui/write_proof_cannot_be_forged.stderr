@@ -1,0 +1,5 @@
+error[E0451]: field `_private` of struct `WriteProof` is private
+ --> tests/ui/write_proof_cannot_be_forged.rs:6:30
+  |
+6 |     let proof = WriteProof { _private: () };
+  |                              ^^^^^^^^ private field

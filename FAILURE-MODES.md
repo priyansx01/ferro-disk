@@ -2,7 +2,7 @@
 
 Every known way a partition manager loses data, hangs, confuses the user or leaves a machine unbootable, each mapped to a guard in code and a test that proves it. Update this file in every phase: the pre-mortem adds rows before any code is written, and a lint test (Phase 0) fails if a named test does not exist.
 
-Status: **planned** (no code yet), **guarded** (code exists), **tested** (test passes in CI).
+Status: **planned** (no code yet), **guarded** (code and test exist, but the test only runs on Windows and hasn't been seen passing yet), **tested** (test passes in CI; Windows-only tests run on GitHub's `windows-latest` runners). The lint test `failure_modes_tests_exist` fails if a guarded or tested row names a test that doesn't exist.
 
 ## Lessons from existing tools
 
@@ -24,32 +24,37 @@ Status: **planned** (no code yet), **guarded** (code exists), **tested** (test p
 | L14 | "Can't lock the partition" with no explanation | Restart Manager lists holding apps; offer close or PreOS, plain-language message | `lock_failure_lists_holders` (test process holds a handle on VHDX volume) | 3 | planned |
 | L15 | Recovery scan stuck at 99% | Progress counts real work units; each step time-boxed; partial results reported | `scan_time_box_returns_partial_results` | 7 | planned |
 | L16 | Users told to back up first | Built-in backup to another disk offered before risky operations | `risky_op_offers_backup`; `backup_restore_roundtrip` (VHDX) | 3, 4 | planned |
-| L17 | Encrypted or hibernated volumes corrupted | Suspend BitLocker for one reboot before clone; refuse to modify hibernated or Fast Startup volumes | `guard_refuses_hibernated_volume`; `guard_refuses_fast_startup_volume`; `clone_suspends_bitlocker_once` | 1, 2, 4 | planned |
+| L17 | Encrypted or hibernated volumes corrupted | Suspend BitLocker for one reboot before clone; refuse to modify hibernated or Fast Startup volumes (the guard's refusals exist and are tested since Phase 0; detection comes in Phase 1) | `guard_refuses_hibernated_volume`; `guard_refuses_fast_startup_volume`; `clone_suspends_bitlocker_once` | 1, 2, 4 | planned |
 | L18 | Slow SSD after cloning (misaligned partitions) | Planner aligns every start and size to 1 MiB; simulator invariant | `planner_always_aligns_1mib` (proptest) | 2 | planned |
 
 ## Golden-rule guards
 
 | # | Failure | Guard | Test | Phase | Status |
 | --- | --- | --- | --- | --- | --- |
-| G1 | Development write hits a physical disk | Physical path compiled only with `cfg(not(debug_assertions))` + `physical-writes` | `debug_build_has_no_physical_path` (trybuild compile-fail) | 0 | planned |
-| G2 | Wrong physical disk selected | User types the model name; token stores serial, size, sector sizes, table hash; re-checked on open | `token_rejects_identity_change`; `confirmation_must_match_model` | 0 | planned |
-| G3 | System or boot disk modified live | Guard refuses unless the token was issued in the PreOS agent | `guard_refuses_system_disk_outside_preos` | 0 | planned |
-| G4 | Write outside planned ranges | `SafeWriter` range fence; hard error, logged with plan id | `write_outside_extent_is_error` | 0 | planned |
+| G1 | Development write hits a physical disk | `Guard::authorize_confirmed` (the only way to authorise a real disk) is compiled only with `cfg(not(debug_assertions))` + `physical-writes`; `Guard::authorize` refuses physical disks | `debug_build_has_no_physical_path` (trybuild compile-fail); `debug_build_refuses_physical_disk` | 0 | tested |
+| G2 | Wrong physical disk selected | User types the model name; token stores kind, path, model, serial, size, sector sizes, table fingerprint and flags; `SafeWriter::open` re-checks all of them | `token_rejects_identity_change`; `confirmation_must_match_model` | 0 | tested |
+| G3 | System or boot disk modified live | Guard refuses unless it runs in PreOS mode. System-disk detection (Windows directory's volume → disk numbers) is in `ferrodisk-win::query`; if detection fails the disk is treated as the system disk. Boot-disk (ESP) detection comes in Phase 1 | `guard_refuses_system_disk_outside_preos` | 0 | tested |
+| G4 | Write outside planned ranges | `SafeWriter` range fence and sector-alignment check; hard error, logged with plan id | `write_outside_extent_is_error` | 0 | tested |
 | G5 | Apply runs a plan the user never saw | Only queue contents are executed; plan hash shown and checked | `apply_executes_only_queued_plan` | 2 | planned |
 | G6 | Crash mid-move loses data | Journal A/B slots, write-through, chunk saved before overlapping write | `kill_and_resume_*`; `torn_journal_write_recovers` | 3 | planned |
 | G7 | Copy silently corrupt | BLAKE3 per 1 MiB block of source and destination before releasing old extents | `copy_verify_detects_flipped_bit` | 3 | planned |
-| G8 | Unsupported disk modified | Refuse locked BitLocker, dynamic, Storage Spaces, RAID/VMD with reasons | `guard_refusals_have_reasons` | 0, 1 | planned |
+| G8 | Unsupported disk modified | Guard refuses locked BitLocker, dynamic, Storage Spaces, RAID/VMD, hibernated, Fast Startup, read-only and offline disks, each with a plain reason. Phase 0 sets Storage Spaces, RAID, USB, read-only and offline from the bus type and disk attributes; the other flags are detected in Phase 1 | `guard_refusals_have_reasons` | 0, 1 | tested |
 | G9 | Recovery writes over the data being recovered | Output path must be on a different physical disk | `recovery_refuses_same_disk_output` | 7 | planned |
 
 ## Phase 0 pre-mortem
 
 | # | Failure | Guard | Test | Phase | Status |
 | --- | --- | --- | --- | --- | --- |
-| P0-1 | Harness writes to a real disk after disk numbers shift | Address disks only by the path `GetVirtualDiskPhysicalPath` returns for the attached handle, never by number | `harness_handle_survives_disk_renumbering` | 0 | planned |
-| P0-2 | Bus-type check fooled by an odd device | Allow-list: only `BusTypeFileBackedVirtual`, and the VHDX file must sit in the harness temp folder | `guard_virtual_requires_file_backed_and_temp_path` | 0 | planned |
-| P0-3 | Leftover attached VHDX confuses later tests | RAII handle detaches on drop; `xtask vhdx cleanup` at start and end of CI | `vhdx_detaches_on_panic` | 0 | planned |
-| P0-4 | Manifest misses corruption | BLAKE3 per file and per 1 MiB partition block | `manifest_detects_flipped_bit` | 0 | planned |
-| P0-5 | CI cannot attach VHDX | Day-one spike on `windows-latest`; self-hosted runner if it fails | CI job `vhdx-spike` | 0 | planned |
-| P0-6 | Harness or app not elevated | Elevation check first with a clear message; `requireAdministrator` manifest | `not_elevated_message` | 0 | planned |
-| P0-7 | GPUI minor release breaks build | `gpui =0.3.0`, `gpui-kit =1.0.0`, committed `Cargo.lock` | CI build | 0 | planned |
-| P0-8 | This file drifts from the code | Lint test parses this file and checks each named test exists | `failure_modes_tests_exist` | 0 | planned |
+| P0-1 | Harness writes to a real disk after disk numbers shift | Address disks only by the path `GetVirtualDiskPhysicalPath` returns for the attached handle, never by number; then check the disk at that path is backed by the expected file | `harness_handle_survives_disk_renumbering` | 0 | tested |
+| P0-2 | Bus-type check fooled by an odd device | A disk is `Virtual` only if its bus is `BusTypeFileBackedVirtual` *and* `GetStorageDependencyInformation` names its file; the guard then requires that file to be inside a `ferrodisk-harness` folder (absolute path, no `..`) | `guard_virtual_requires_file_backed_and_temp_path`; `harness_vhdx_is_identified_as_virtual_in_harness` | 0 | tested |
+| P0-3 | Leftover attached VHDX confuses later tests | RAII handle detaches on drop; `xtask vhdx cleanup` at start and end of CI | `vhdx_detaches_on_panic` | 0 | tested |
+| P0-4 | Manifest misses corruption | BLAKE3 per file and per 1 MiB block of each file; `BlockManifest` does the same for raw disk ranges | `manifest_detects_flipped_bit`; `block_manifest_detects_flipped_bit` | 0 | tested |
+| P0-5 | CI cannot attach VHDX | `vhdx` CI job on `windows-latest` runs the VHDX tests and a 1 GiB, 1,000-file roundtrip; self-hosted runner if it fails | `vhdx_roundtrip_1000_files` | 0 | tested |
+| P0-6 | Harness or app not elevated | `xtask` checks elevation first with a plain message; the app's `requireAdministrator` manifest comes with the GUI in Phase 1 | `not_elevated_message` | 0 | tested |
+| P0-7 | GPUI minor release breaks build | `gpui =0.3.0`, `windows =0.62.2` pinned, toolchain pinned to Rust 1.100.1 in `rust-toolchain.toml`, committed `Cargo.lock` | CI build on Linux and Windows | 0 | tested |
+| P0-8 | This file drifts from the code | Lint test parses this file and checks each named test exists | `failure_modes_tests_exist`; `lint_catches_a_missing_test` | 0 | tested |
+| P0-9 | Code outside the guard writes a sector | `BlockWrite::write_at` needs a `WriteProof`, which only `ferrodisk-core` can construct, and only `SafeWriter` holds one | `write_proof_cannot_be_forged` (trybuild compile-fail) | 0 | tested |
+| P0-10 | A crash while the partition table is rewritten leaves no valid table | GPT writer writes the backup copy first, flushes, then the primary; EBR chains are written before sector 0 | `gpt_torn_write_leaves_a_valid_copy` (power cut at every write, torn and clean, 512 and 4096-byte sectors) | 0 | tested |
+| P0-11 | A malformed table (bad CRC, overlap, EBR loop) is trusted | Reader checks header and entry-array CRCs, self LBA, usable range, overlaps, duplicate GUIDs; falls back to the backup copy and reports which copy was used; EBR chains are bounded and loop-checked | `gpt_header_crc_detected_and_backup_used`; `gpt_entries_crc_detected`; `gpt_both_copies_bad_is_error`; `mbr_ebr_loop_detected`; `mbr_overlap_and_signature_checked` | 0 | tested |
+| P0-12 | Our table writer disagrees with what other tools write | Fixtures written by util-linux sfdisk; Ferrodisk must read them and rewrite the GPT byte-identically | `reads_sfdisk_gpt`; `rewritten_sfdisk_gpt_is_byte_identical`; `reads_sfdisk_mbr_with_logicals` | 0 | tested |
+| P0-13 | A harness disk name escapes the harness folder | Names may only use letters, digits, `-` and `_` | `names_cannot_escape` | 0 | tested |

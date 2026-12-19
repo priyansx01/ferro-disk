@@ -1,20 +1,27 @@
 # Progress
 
-Each phase ends with `cargo build`, `cargo clippy -- -D warnings` and `cargo test` green, this file and FAILURE-MODES.md updated, and approval before the next phase starts. A phase is never marked done while a test fails.
+Each phase ends with `cargo build`, `cargo clippy -- -D warnings` and `cargo test` green, this file and FAILURE-MODES.md updated, and approval before the next phase starts. A phase is never marked done while a test fails. (For the overnight build of 19-20 December 2026, Priyansh approved running the phases back to back.)
 
-**Current phase:** planning done, Phase 0 next (waiting for approval).
+Legend: **[x]** built and tested (tests pass on Linux, or in Windows CI where noted). **[~]** built and compiles for Windows, but not yet seen working on real Windows. **[ ]** not started.
+
+**Current phase:** Phase 0 built; see notes under it.
 
 ## Phase 0: workspace, safety guard, VHDX harness
-- [ ] Pre-mortem written and added to FAILURE-MODES.md
-- [ ] Cargo workspace with all 11 crates and `xtask` as stubs; `#![forbid(unsafe_code)]` everywhere except `win`
-- [ ] CI: Linux job for `core`/`pt`/`fs`, Windows job for the rest
-- [ ] Spike: attach and detach a VHDX on a hosted Windows runner
-- [ ] `core::guard`: `Guard::authorize`, `WriteToken`, `SafeWriter`, refusal reasons
-- [ ] Physical-disk path compiled only in release builds with `physical-writes`; compile-fail test for debug
-- [ ] `xtask vhdx create | attach | partition | fill | verify | detach | delete | cleanup`
-- [ ] Hash manifest: BLAKE3 per file and per 1 MiB block
-- [ ] FAILURE-MODES.md complete; lint test that every named test exists
-- Exit: debug build cannot write a physical disk; 1 GiB VHDX with 1,000 files round-trips with a clean manifest check
+- [x] Pre-mortem written and added to FAILURE-MODES.md (P0-1 to P0-13)
+- [x] Cargo workspace with all 11 crates, `xtask` and `tests`; `unsafe_code = "forbid"` everywhere except `win`, where every `unsafe` block needs a `SAFETY:` comment (clippy denies it otherwise)
+- [x] CI: Linux job (fmt, clippy, tests, release build with `physical-writes`), Windows job (build, clippy, tests), and a `vhdx` job; failures show up as annotations on the pull request
+- [x] Spike: attach and detach a VHDX on a hosted Windows runner (the `vhdx` CI job passes)
+- [x] `core::guard`: `Guard::authorize`, `WriteToken`, `SafeWriter`, refusal reasons; writes need a `WriteProof` only the guard can make
+- [x] Physical-disk path compiled only in release builds with `physical-writes`; compile-fail test for debug
+- [x] `xtask vhdx create | attach | partition | fill | verify | detach | delete | cleanup | roundtrip` (tested in the `vhdx` CI job; fill and verify also work on any folder, on any OS)
+- [x] Hash manifest: BLAKE3 per file and per 1 MiB block, plus raw-range block manifests
+- [x] FAILURE-MODES.md complete; lint test that every named test exists
+- [x] Brought forward from Phase 2 because the harness needs it: `pt` crate reads and writes GPT (both copies, CRCs) and MBR with EBR chains, checked against tables written by util-linux sfdisk, with a power-cut test for the GPT writer
+- Exit: debug build cannot write a physical disk (**met**: compile-fail test and refusal test). 1 GiB VHDX with 1,000 files (218 MiB of data) round-trips with a clean manifest check, before and after re-attaching (**met** in the `vhdx` CI job on `windows-latest`, 19 Dec 2026)
+
+Notes:
+- Built and tested on Linux: everything in `core`, `pt`, the harness's fill and verify, and the FAILURE-MODES lint.
+- Windows-only code (`win`, the VHDX side of `xtask`) is written against the `windows` 0.62.2 crate and passes its VHDX tests on GitHub's `windows-latest` runners (Windows Server, elevated). It hasn't run on a Windows 10 or 11 desktop PC yet.
 
 ## Phase 1: read-only view
 - [ ] Disk, partition and volume enumeration (SetupAPI, IOCTLs, MSFT_* WMI classes)
