@@ -15,5 +15,16 @@ if [ "$status" -ne 0 ]; then
   body="${body//$'\n'/'%0A'}"
   echo "::error title=${name} failed::${body}"
 fi
+# On success, leave a short summary (test counts, harness results) as a
+# notice, so the checks page shows what actually ran.
+if [ "$status" -eq 0 ]; then
+  summary="$(grep -E '^(test result:|running [0-9]+ tests?|attached at|filled|verified|roundtrip ok)' "$log" | sort | uniq -c | tail -n 20)"
+  if [ -n "$summary" ]; then
+    summary="${summary//'%'/'%25'}"
+    summary="${summary//$'\r'/'%0D'}"
+    summary="${summary//$'\n'/'%0A'}"
+    echo "::notice title=${name}::${summary}"
+  fi
+fi
 rm -f "$log"
 exit "$status"
