@@ -67,6 +67,53 @@ pub struct PartReport {
     pub id: PartId,
     pub copied: u64,
     pub how: Source,
+    /// Bytes a snapshot couldn't give, read from the disk instead.
+    pub from_disk: u64,
+}
+
+/// Reads `b.len()` bytes at `off` in partition `id`. Whatever the source
+/// device can't give (only a snapshot can end early or refuse its last
+/// sectors) is read from the disk itself, sector by sector; returns how
+/// many bytes came from the disk that way.
+fn read_part<S: Sources>(
+    sources: &mut S,
+    id: PartId,
+    disk_off: u64,
+    len: u64,
+    off: u64,
+    b: &mut [u8],
+) -> Result<u64, CopyError> {
+    let (dev, base) = sources.source(id, disk_off, len);
+    let k = b.len() as u64;
+    let avail = dev.len().saturating_sub(base).saturating_sub(off).min(k);
+    if avail == k && dev.read_at(base + off, b).is_ok() {
+        return Ok(0);
+    }
+    if base == disk_off && avail == k {
+        // Reading the disk itself failed: that is a real error.
+        let (dev, base) = sources.source(id, disk_off, len);
+        dev.read_at(base + off, b)?;
+        return Ok(0);
+    }
+    let ss = dev.logical_sector_size() as u64;
+    let mut from_disk = 0;
+    let mut o = 0;
+    while o < k {
+        let n = ss.min(k - o);
+        let (dev, base) = sources.source(id, disk_off, len);
+        let piece = &mut b[o as usize..(o + n) as usize];
+        if off + o + n > avail + off || dev.read_at(base + off + o, piece).is_err() {
+            sources.disk().read_at(disk_off + off + o, piece).map_err(|e| {
+                CopyError::Io(IoError::os(
+                    format!("partition {id} at byte {}", off + o),
+                    std::io::Error::other(e.to_string()),
+                ))
+            })?;
+            from_disk += n;
+        }
+        o += n;
+    }
+    Ok(from_disk)
 }
 
 /// Byte ranges a clone writes on the target: its table areas and every
@@ -136,6 +183,7 @@ pub fn clone_disk<S: Sources, D: BlockWrite>(
         let dst = plan.target.part(*id).map(|p| p.start).unwrap_or(*src_off);
         let len = plan.parts.iter().find(|e| e.0 == *id).map_or(0, |e| e.1);
         let mut hashes = Vec::new();
+        let mut live_bytes = 0u64;
         for &(s, n) in &map.ranges {
             let mut o = 0;
             while o < n {
@@ -144,19 +192,7 @@ pub fn clone_disk<S: Sources, D: BlockWrite>(
                 }
                 let k = (n - o).min(CHUNK);
                 let b = &mut buf[..k as usize];
-                let (dev, base) = sources.source(*id, *src_off, len);
-                // Whatever lies past the end of the source device (only a
-                // snapshot can be shorter than its partition) comes from
-                // the disk.
-                let avail = (dev.len().saturating_sub(base)).saturating_sub(s + o).min(k);
-                if avail > 0 {
-                    dev.read_at(base + s + o, &mut b[..avail as usize])?;
-                }
-                if avail < k {
-                    sources
-                        .disk()
-                        .read_at(src_off + s + o + avail, &mut b[avail as usize..])?;
-                }
+                live_bytes += read_part(sources, *id, *src_off, len, s + o, b)?;
                 hashes.push((s + o, k, *blake3::hash(b).as_bytes()));
                 w.write_at(dst + s + o, b)?;
                 o += k;
@@ -180,11 +216,19 @@ pub fn clone_disk<S: Sources, D: BlockWrite>(
                 p.advance(*k);
             }
         }
+        if live_bytes > 0 {
+            tracing::warn!(
+                part = id,
+                live_bytes,
+                "some sectors came from the disk, not the snapshot"
+            );
+        }
         tracing::info!(part = id, bytes = map.bytes(), how = ?map.source, "partition cloned and verified");
         reports.push(PartReport {
             id: *id,
             copied: map.bytes(),
             how: map.source.clone(),
+            from_disk: live_bytes,
         });
     }
     Ok(reports)
