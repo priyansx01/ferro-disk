@@ -4,7 +4,7 @@ Each phase ends with `cargo build`, `cargo clippy -- -D warnings` and `cargo tes
 
 Legend: **[x]** built and tested (tests pass on Linux, or in Windows CI where noted). **[~]** built and compiles for Windows, but not yet seen working on real Windows. **[ ]** not started.
 
-**Current phase:** Phase 6 partly built (health parsers, surface test, benchmark; not yet checked on a real drive); see notes under each phase.
+**Current phase:** Phase 7 partly built (scan, restore, NTFS undelete, carving on images); see notes under each phase.
 
 ## Phase 0: workspace, safety guard, VHDX harness
 - [x] Pre-mortem written and added to FAILURE-MODES.md (P0-1 to P0-13)
@@ -107,10 +107,14 @@ Notes:
 - Exit: SMART matches a reference tool on real SATA and NVMe drives. **Not met**: no real drive was available; checking against CrystalDiskInfo or smartctl on your PCs is still to do.
 
 ## Phase 7: recovery
-- [ ] Quick and deep lost-partition scan
-- [ ] MFT deleted-file recovery, signature carving
-- [ ] Output forced onto a different disk; time-boxed partial results
-- Exit: 100% of seeded deleted partitions and ≥95% of seeded files recovered
+- [x] Pre-mortem added to FAILURE-MODES.md (P7-1 to P7-8)
+- [x] Lost-partition scan: quick (MiB boundaries and sector 63) and deep (every sector), NTFS/FAT32/exFAT boot sectors, NTFS backup boot sector when the first is wiped, MFT check; time limit with partial results
+- [x] Restore a found partition's table entry at its exact place through the normal queue and guard
+- [x] NTFS deleted files: list records no longer in use, recover their data (tested on an mkntfs image with the record marked deleted as NTFS does)
+- [x] JPEG, PNG and PDF carving from raw bytes
+- [x] Recovered files refused on the source disk (the Windows side that maps a folder to its disk is still to do)
+- [ ] Recovery in the window and the command line; FAT32 and exFAT undelete; fixing a damaged first boot sector during restore
+- Exit: 100% of seeded deleted partitions and ≥95% of seeded files recovered. **Partly met** on images: every seeded lost partition (two cases) and the seeded deleted file were recovered; a larger seeded set on VHDX is still to do.
 
 ## Phase 8: tools
 - [ ] Treemap, large files, duplicates, junk cleaner with preview
