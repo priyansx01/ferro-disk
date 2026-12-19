@@ -89,7 +89,7 @@ Notes:
 - [x] Pre-mortem added to FAILURE-MODES.md (P5-1 to P5-10)
 - [x] `ferrodisk-preos`: job file with a BLAKE3 hash, disk found by identity rather than number, refusal when the disk changed (unless the job already started there), runs or resumes the plan through the journalled executor, console progress line, result file for Windows
 - [x] PreOS-mode layout (the running Windows partition may change; every other protection stays), guard in PreOS mode accepts the system disk; tested on memory disks including a forced power-off part-way through a move
-- [~] `ferrodisk-agent.exe`: runs a job against a VHDX in normal Windows in CI, killed part-way and started again (`vhdx_agent`); it hasn't run inside WinPE yet
+- [x] `ferrodisk-agent.exe`: runs a queued shrink and move against a VHDX in normal Windows, killed part-way and started again (`vhdx_agent`, passes in the `vhdx` CI job); it hasn't run inside WinPE yet
 - [~] One-time boot (`bcdedit` ramdisk entry plus `bootsequence`) and WinPE media steps (copype, DISM, MakeWinPEMedia) built as commands with tests; not run, because the runner has no WinPE add-on and changing its boot setup isn't safe
 - [~] ADK and WinPE add-on detection
 - [ ] Windows To Go
