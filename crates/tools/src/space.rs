@@ -203,7 +203,7 @@ mod tests {
         std::fs::create_dir_all(&locked).unwrap();
         std::fs::write(locked.join("x.bin"), vec![0u8; 64]).unwrap();
         std::fs::write(d.path().join("open.bin"), vec![0u8; 10]).unwrap();
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
         let denied = std::fs::read_dir(&locked).is_err();
         let (n, w) = walk(d.path(), 5);
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
