@@ -25,13 +25,13 @@ Notes:
 
 ## Phase 1: read-only view
 - [x] Pre-mortem added to FAILURE-MODES.md (P1-1 to P1-9)
-- [~] Disk, partition and volume enumeration through IOCTLs and volume APIs, each disk on its own thread with a time limit (WMI's MSFT_* classes not needed yet; the raw tables are read with our own `pt` code)
+- [x] Disk, partition and volume enumeration through IOCTLs and volume APIs (tested in the `vhdx` CI job), each disk on its own thread with a time limit (WMI's MSFT_* classes not needed yet; the raw tables are read with our own `pt` code)
 - [x] Platform-free inventory: partition roles, file systems from boot sectors (FAT32, NTFS, exFAT checked against real mkfs images), used space, free gaps, plain-language notes
 - [~] Detection flags: BitLocker locked/unlocked, dynamic, Storage Spaces, USB bridge, RAID, hibernation and Fast Startup (via `hiberfil.sys`), system disk, boot disk (rules tested on images; the Windows side runs in CI)
-- [~] Device-change refresh (`CM_Register_Notification`)
+- [x] Device-change refresh (`CM_Register_Notification`; notification on VHDX attach tested in CI)
 - [~] GPUI main window: top bar (Apply/Discard/Undo shown, disabled), sidebar, disk cards with to-scale maps and used-space bars, properties panel, read-only banner; asks for administrator rights at start (UAC) because GPUI's own manifest rules out a `requireAdministrator` one. Compiles and passes clippy for Windows; not yet looked at on a screen
 - [x] `ferrodisk list` and `ferrodisk list --json`; `--image` reads a disk image on any OS
-- Exit: matches Disk Management on two real machines with zero writes. **Partly met:** the CI test `inventory_matches_get_partition` compares every partition's offset and size with Windows' `Get-Partition` on the runner. Checking it against Disk Management on two of your own PCs, and looking at the window, is still to do.
+- Exit: matches Disk Management on two real machines with zero writes. **Partly met:** the CI test `inventory_matches_get_partition` passes: every partition's offset and size matches Windows' `Get-Partition` on the runner (19 Dec 2026). Checking it against Disk Management on two of your own PCs, and looking at the window, is still to do.
 
 Notes:
 - Known gap (P1-9): hibernation can't be checked on a volume with no mount path. Phase 2 must refuse to change such a volume.
