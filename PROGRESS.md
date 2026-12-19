@@ -123,7 +123,7 @@ Notes:
 - [ ] App/folder mover with junctions and known-folder updates (needs the file-level copier)
 - [~] BitLocker: lock state is detected and locked volumes are refused (Phase 1); suspend and manage not built. VHD manager: the harness's create, attach, detach and delete (Phase 0) work, but there is no user-facing VHD manager yet
 - [ ] NTFS↔FAT32 (safe subset), dynamic→basic (not offered)
-- [~] VHDX test for the three tools on a real NTFS volume (`vhdx_tools`): exact sizes, a junction that must not be counted or followed, System Volume Information reported as unreadable, one duplicate group, and the cleaner keeping a file held open, a recent file and a file reached through a junction out of Temp. Waiting on its first Windows CI run
+- [~] VHDX test for the three tools on a real NTFS volume (`vhdx_tools`): exact sizes, a junction that must not be counted or followed, a folder that can't be listed reported with its reason, one duplicate group, and the cleaner keeping a file held open, a recent file and a file reached through a junction out of Temp. Waiting on its first Windows CI run
 - Exit: every tool has a VHDX test; unsupported cases listed in UI and guide. **Not met**: the VHDX test covers the space walk, duplicates and junk cleaner, but the tools aren't in the window yet; the unsupported cases are listed in the user guide.
 
 ## Phase 9: polish and release

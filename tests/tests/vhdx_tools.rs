@@ -156,14 +156,21 @@ fn tools_on_an_ntfs_vhdx() {
     assert!(w.largest.iter().all(|f| f.1 == MIB));
     assert!(w.skipped.is_empty(), "{:?}", w.skipped);
 
-    // The volume root: System Volume Information can't be read and is
-    // listed with its reason; the walk still finishes.
+    // A folder no one may list (as System Volume Information is on a
+    // used volume): it is reported with its reason and the walk still
+    // finishes. The deny entry for Everyone applies to administrators too.
+    let locked = root.join("locked");
+    write(&locked.join("inside.bin"), 4096, 13);
+    let out = std::process::Command::new("icacls")
+        .arg(&locked)
+        .args(["/deny", "*S-1-1-0:(OI)(CI)(RX)"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "icacls: {out:?}");
     let (rn, rw) = space::walk(&root, 3);
     assert!(rn.bytes >= expected);
     assert!(
-        rw.skipped
-            .iter()
-            .any(|(p, _)| p.to_string_lossy().contains("System Volume Information")),
+        rw.skipped.iter().any(|(p, _)| p.ends_with("locked")),
         "skipped: {:?}",
         rw.skipped
     );
