@@ -108,8 +108,12 @@ fn free_letters(n: usize) -> Vec<char> {
         .collect()
 }
 
+/// The test files' folder on volume `c:` (the root's System Volume
+/// Information can't be read, so files don't go in the root).
 fn root(c: char) -> PathBuf {
-    PathBuf::from(format!("{c}:\\"))
+    let p = PathBuf::from(format!("{c}:\\ferrodisk-test"));
+    let _ = std::fs::create_dir_all(&p);
+    p
 }
 
 fn chkdsk_clean(path: &Path) {
@@ -248,9 +252,9 @@ fn clone(src: &Disk, tgt: &Disk, live: bool, between: impl FnOnce()) -> (u32, Ve
 fn check_target(tgt: &Disk, number: u32, starts: &[u64], ma: &Manifest, mb: &Manifest, src: &Disk) {
     let fa = mount_target(tgt, number, starts[0], "a");
     let fb = mount_target(tgt, number, starts[1], "b");
-    let diff = ma.compare(&Manifest::build(&fa).unwrap());
+    let diff = ma.compare(&Manifest::build(&fa.join("ferrodisk-test")).unwrap());
     assert!(diff.is_empty(), "first volume differs: {diff:?}");
-    let diff = mb.compare(&Manifest::build(&fb).unwrap());
+    let diff = mb.compare(&Manifest::build(&fb.join("ferrodisk-test")).unwrap());
     assert!(diff.is_empty(), "second volume differs: {diff:?}");
     chkdsk_clean(&fa);
     chkdsk_clean(&fb);
