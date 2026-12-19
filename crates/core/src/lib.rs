@@ -14,6 +14,9 @@ pub mod guard;
 pub mod identity;
 pub mod io;
 pub mod manifest;
+pub mod model;
+pub mod text;
+pub mod timebox;
 pub mod units;
 
 pub use guard::{Guard, Mode, Refusal, SafeWriter, WriteToken};

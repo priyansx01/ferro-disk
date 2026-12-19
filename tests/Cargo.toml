@@ -12,6 +12,7 @@ publish.workspace = true
 ferrodisk-core.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
+serde_json.workspace = true
 ferrodisk-pt.workspace = true
 ferrodisk-win.workspace = true
 xtask = { path = "../xtask" }

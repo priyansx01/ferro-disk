@@ -9,9 +9,13 @@
 pub mod bus;
 
 #[cfg(windows)]
+pub mod devwatch;
+#[cfg(windows)]
 pub mod elevation;
 #[cfg(windows)]
 mod handle;
+#[cfg(windows)]
+pub mod inventory;
 #[cfg(windows)]
 pub mod ioctl;
 #[cfg(windows)]
