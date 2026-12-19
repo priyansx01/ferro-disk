@@ -4,7 +4,7 @@ Each phase ends with `cargo build`, `cargo clippy -- -D warnings` and `cargo tes
 
 Legend: **[x]** built and tested (tests pass on Linux, or in Windows CI where noted). **[~]** built and compiles for Windows, but not yet seen working on real Windows. **[ ]** not started.
 
-**Current phase:** Phase 1 built; see notes under each phase.
+**Current phase:** Phase 2 built; see notes under each phase.
 
 ## Phase 0: workspace, safety guard, VHDX harness
 - [x] Pre-mortem written and added to FAILURE-MODES.md (P0-1 to P0-13)
@@ -38,13 +38,22 @@ Notes:
 - CI builds a debug `ferrodisk-gui.exe` and `ferrodisk.exe` as a downloadable artifact. Debug builds can't write to any real disk, so they're safe to try.
 
 ## Phase 2: planner, queue, journal, simple operations
-- [ ] Planner, simulator and invariants (no overlap, 1 MiB aligned, in range, table limits)
-- [ ] Pending queue with undo/redo; before/after maps; Apply / Discard / Undo bar
-- [ ] Re-enumerate and re-plan on Apply
-- [ ] Journal format and A/B slots
-- [ ] Create, delete, format, label, letter, NTFS shrink/extend, initialize, wipe, hide, set active, type ID
-- [ ] Dependency scan before delete, wipe or letter change
-- Exit: every operation passes its VHDX test with hashes and clean chkdsk; planner proptest holds for 10,000 cases
+- [x] Pre-mortem added to FAILURE-MODES.md (P2-1 to P2-11)
+- [x] Planner, simulator and invariants (no overlap, 1 MiB aligned, in range, GPT 128 / MBR 4 primaries, 2 TiB MBR limit, EBR room for logicals); every refusal and size limit has a plain reason
+- [x] Pending queue with undo/redo, plan id, stale-snapshot check and re-planning on a fresh read
+- [ ] Before/after maps and the Apply / Discard / Undo bar in the window (the window is still read-only)
+- [x] Journal: two hashed slots plus a staging area, crash-safe
+- [x] Progress that never goes backwards, with a heartbeat
+- [x] Platform-free executor: table writes and wipes through the guard, file-system work through a `Volumes` trait; property test on disks full of random data
+- [~] Windows `Volumes`: lock/dismount, format (PowerShell `Format-Volume` for now), label, letter, NTFS shrink (`FSCTL_SHRINK_VOLUME`) and extend (`FSCTL_EXTEND_VOLUME`); tested on VHDX in CI
+- [x] Operations: create, delete, format, label, letter, NTFS shrink/extend, initialise, wipe (zero, random, DoD 3-pass), hide, set active, type ID
+- [~] Dependency scan: env vars, PATH, known folders, services, page files, WSL, installed programs (matching tested on Linux, gathering tested in Windows CI); not yet shown before delete in the window
+- [ ] `ferrodisk` command-line operations (planned with Phase 9's CLI parity)
+- Exit: every operation passes its VHDX test with hashes and clean chkdsk (**see the `vhdx` job** for `vhdx_ops`); planner proptest holds for 10,000 cases (**met**)
+
+Notes:
+- Gutmann 35-pass wipe isn't offered; DoD 3-pass is the strongest so far.
+- Formatting goes through PowerShell's `Format-Volume`; a direct API call can replace it later.
 
 ## Phase 3: raw data moves
 - [ ] Journalled copy engine with overlap handling and resume

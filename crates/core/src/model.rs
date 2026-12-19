@@ -72,6 +72,9 @@ pub struct PartInfo {
     pub type_id: String,
     /// GPT partition name (empty for MBR).
     pub name: String,
+    /// GPT unique partition GUID (empty for MBR).
+    #[serde(default)]
+    pub uid: String,
     /// File system as read from the boot sector, such as "NTFS".
     pub fs: String,
     pub label: String,
@@ -237,6 +240,7 @@ mod tests {
             type_name: "Basic data".into(),
             type_id: String::new(),
             name: String::new(),
+            uid: String::new(),
             fs: "NTFS".into(),
             label: String::new(),
             mounts: vec![],

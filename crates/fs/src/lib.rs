@@ -7,4 +7,5 @@
 //!   including the safety flags the guard checks.
 
 pub mod boot;
+pub mod exec;
 pub mod inventory;

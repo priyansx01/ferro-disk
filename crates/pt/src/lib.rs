@@ -4,6 +4,7 @@
 
 pub mod gpt;
 pub mod guid;
+pub mod layout;
 pub mod mbr;
 pub mod table;
 

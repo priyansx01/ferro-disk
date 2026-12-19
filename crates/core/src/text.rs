@@ -39,3 +39,9 @@ pub fn note_table_repaired_from_backup(why: &str) -> String {
 
 pub const READ_ONLY_BANNER: &str =
     "Read-only view. This version shows your disks but doesn't change anything.";
+
+pub fn note_hibernation_unknown(what: &str) -> String {
+    format!(
+        "{what} has no drive letter or folder, so Ferrodisk can't check whether another Windows hibernated it. Give it a letter to resize or relabel it."
+    )
+}
