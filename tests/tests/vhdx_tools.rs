@@ -158,7 +158,8 @@ fn tools_on_an_ntfs_vhdx() {
 
     // A folder no one may list (as System Volume Information is on a
     // used volume): it is reported with its reason and the walk still
-    // finishes. The deny entry for Everyone applies to administrators too.
+    // finishes. The deny entry for Everyone applies to administrators,
+    // unless the process can bypass it.
     let locked = root.join("locked");
     write(&locked.join("inside.bin"), 4096, 13);
     let out = std::process::Command::new("icacls")
@@ -167,13 +168,22 @@ fn tools_on_an_ntfs_vhdx() {
         .output()
         .unwrap();
     assert!(out.status.success(), "icacls: {out:?}");
+    let denied = std::fs::read_dir(&locked).is_err();
     let (rn, rw) = space::walk(&root, 3);
     assert!(rn.bytes >= expected);
-    assert!(
-        rw.skipped.iter().any(|(p, _)| p.ends_with("locked")),
-        "skipped: {:?}",
-        rw.skipped
-    );
+    if denied {
+        assert!(
+            rw.skipped.iter().any(|(p, _)| p.ends_with("locked")),
+            "skipped: {:?}",
+            rw.skipped
+        );
+    } else {
+        // This process can read folders denied to everyone (CI runners
+        // hold the backup privilege), so the folder is simply counted;
+        // the skip itself is covered by the tools crate's own test.
+        eprintln!("note: the deny entry didn't stop this process from listing the folder");
+        assert!(!rw.skipped.iter().any(|(p, _)| p.ends_with("locked")));
+    }
 
     // Duplicates: exactly one group, the three copies of f0. The near
     // copy of f1 is the same size but different, so it isn't reported.

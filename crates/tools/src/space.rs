@@ -194,6 +194,31 @@ mod tests {
         assert_eq!(n.children[0].path, d.path().join("a"));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cant_be_read_is_listed_and_the_walk_goes_on() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let locked = d.path().join("locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::write(locked.join("x.bin"), vec![0u8; 64]).unwrap();
+        std::fs::write(d.path().join("open.bin"), vec![0u8; 10]).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0)).unwrap();
+        let denied = std::fs::read_dir(&locked).is_err();
+        let (n, w) = walk(d.path(), 5);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if denied {
+            assert_eq!((n.bytes, n.files), (10, 1));
+            assert_eq!(w.skipped.len(), 1, "{:?}", w.skipped);
+            assert_eq!(w.skipped[0].0, locked);
+            assert!(!w.skipped[0].1.is_empty(), "a reason is given");
+        } else {
+            // Running as root: permissions don't stop the walk.
+            assert_eq!((n.bytes, n.files), (74, 2));
+            assert!(w.skipped.is_empty());
+        }
+    }
+
     #[test]
     fn treemap_areas_are_proportional_and_fill_the_box() {
         let sizes = [600u64, 300, 50, 50];
