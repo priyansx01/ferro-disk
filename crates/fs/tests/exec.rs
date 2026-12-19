@@ -191,7 +191,17 @@ fn assert_kept(before: &MemDisk, after: &MemDisk, base: &Layout, ops: &[Op], fin
         let Some(q) = fin.parts.iter().find(|q| q.id == p.id) else {
             continue;
         };
-        let keep = p.len.min(q.len) as usize;
+        // A shrink part-way through the plan cuts the data that is kept,
+        // even if the partition grows again later.
+        let mut keep = p.len.min(q.len);
+        let mut cur = base.clone();
+        for op in ops {
+            cur = simulate(&cur, op).expect("queued ops simulate");
+            if let Ok(x) = cur.part(p.id) {
+                keep = keep.min(x.len);
+            }
+        }
+        let keep = keep as usize;
         let (s, t) = (p.start as usize, q.start as usize);
         assert!(
             before.bytes()[s..s + keep] == after.bytes()[t..t + keep],
