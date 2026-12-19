@@ -60,6 +60,11 @@ pub trait Volumes {
     fn shrink_fs(&mut self, part: &PlanPart, new_len: u64) -> Result<(), ExecError>;
     /// Grows the file system to fill its partition after it grew.
     fn extend_fs(&mut self, part: &PlanPart) -> Result<(), ExecError>;
+    /// Called once at the end of an Apply: every partition in `l` that has
+    /// a letter gets it back if a table rewrite lost it.
+    fn ensure_letters(&mut self, _l: &Layout) -> Result<(), ExecError> {
+        Ok(())
+    }
 }
 
 /// Byte ranges an Apply of `q` may write directly: both table areas, the
@@ -198,6 +203,7 @@ pub fn apply<D: BlockWrite, V: Volumes, S: Store>(
         };
         cur = next;
     }
+    vols.ensure_letters(&cur)?;
     state.status = Status::Finished;
     state.op_index = q.len();
     journal.record(&state)?;

@@ -12,7 +12,7 @@ use crate::volumes;
 use crate::wide::to_wide;
 use crate::{Result, WinError};
 use ferrodisk_core::guard::WriteToken;
-use ferrodisk_core::plan::{FsType, PlanPart};
+use ferrodisk_core::plan::{FsType, Layout, PlanPart};
 use ferrodisk_fs::exec::{ExecError, Volumes};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
@@ -184,6 +184,21 @@ impl Volumes for WinVolumes {
             // SAFETY: NUL-terminated strings that outlive the call.
             unsafe { SetVolumeMountPointW(PCWSTR(mp.as_ptr()), PCWSTR(v.as_ptr())) }
                 .map_err(|err| e(WinError::from_win("SetVolumeMountPointW", err)))?;
+        }
+        Ok(())
+    }
+
+    fn ensure_letters(&mut self, l: &Layout) -> std::result::Result<(), ExecError> {
+        for part in l.parts.iter().filter(|p| p.letter.is_some()) {
+            let c = part.letter.expect("filtered");
+            let vol = self.volume(part)?;
+            let info = volumes::describe(&vol);
+            let want = format!("{c}:\\");
+            if info.mount_paths.iter().any(|m| m.eq_ignore_ascii_case(&want)) {
+                continue;
+            }
+            tracing::info!(letter = %c, volume = %vol, "letter lost after a table rewrite; assigning it again");
+            self.set_letter(part, None)?;
         }
         Ok(())
     }
