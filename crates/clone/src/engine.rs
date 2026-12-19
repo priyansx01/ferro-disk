@@ -44,6 +44,9 @@ pub enum CopyError {
 pub trait Sources {
     /// The device and byte offset where partition `id` (`len` bytes) starts.
     fn source(&mut self, id: PartId, disk_offset: u64, len: u64) -> (&mut dyn BlockDevice, u64);
+    /// The source disk itself, for the few sectors past the end of a
+    /// snapshot device (a shadow copy can be shorter than its partition).
+    fn disk(&mut self) -> &mut dyn BlockDevice;
 }
 
 /// Reads every partition straight from the source disk.
@@ -53,6 +56,9 @@ pub struct FromDisk<'a, D: BlockDevice>(pub &'a mut D);
 impl<D: BlockDevice> Sources for FromDisk<'_, D> {
     fn source(&mut self, _id: PartId, disk_offset: u64, _len: u64) -> (&mut dyn BlockDevice, u64) {
         (self.0, disk_offset)
+    }
+    fn disk(&mut self) -> &mut dyn BlockDevice {
+        self.0
     }
 }
 
@@ -129,7 +135,6 @@ pub fn clone_disk<S: Sources, D: BlockWrite>(
     for (id, src_off, map) in &maps {
         let dst = plan.target.part(*id).map(|p| p.start).unwrap_or(*src_off);
         let len = plan.parts.iter().find(|e| e.0 == *id).map_or(0, |e| e.1);
-        let (dev, base) = sources.source(*id, *src_off, len);
         let mut hashes = Vec::new();
         for &(s, n) in &map.ranges {
             let mut o = 0;
@@ -139,7 +144,19 @@ pub fn clone_disk<S: Sources, D: BlockWrite>(
                 }
                 let k = (n - o).min(CHUNK);
                 let b = &mut buf[..k as usize];
-                dev.read_at(base + s + o, b)?;
+                let (dev, base) = sources.source(*id, *src_off, len);
+                // Whatever lies past the end of the source device (only a
+                // snapshot can be shorter than its partition) comes from
+                // the disk.
+                let avail = (dev.len().saturating_sub(base)).saturating_sub(s + o).min(k);
+                if avail > 0 {
+                    dev.read_at(base + s + o, &mut b[..avail as usize])?;
+                }
+                if avail < k {
+                    sources
+                        .disk()
+                        .read_at(src_off + s + o + avail, &mut b[avail as usize..])?;
+                }
                 hashes.push((s + o, k, *blake3::hash(b).as_bytes()));
                 w.write_at(dst + s + o, b)?;
                 o += k;

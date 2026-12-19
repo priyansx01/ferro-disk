@@ -252,3 +252,47 @@ fn a_bad_write_on_the_target_is_caught() {
         "{r:?}"
     );
 }
+
+/// A snapshot device a few sectors shorter than its partition: the tail
+/// is read from the disk.
+#[test]
+fn a_short_snapshot_device_is_topped_up_from_the_disk() {
+    use ferrodisk_clone::engine::Sources;
+    struct Short<'a> {
+        disk: &'a mut MemDisk,
+        snap: MemDisk,
+    }
+    impl Sources for Short<'_> {
+        fn source(&mut self, id: u32, off: u64, _len: u64) -> (&mut dyn BlockDevice, u64) {
+            if id == 2 {
+                (&mut self.snap, 0)
+            } else {
+                (self.disk, off)
+            }
+        }
+        fn disk(&mut self) -> &mut dyn BlockDevice {
+            self.disk
+        }
+    }
+    let (mut src, layout) = source_disk(true);
+    let src_table = read_table(&mut src).unwrap();
+    // Partition 2 (10..16 MiB) as a snapshot missing its last 8 sectors.
+    let snap = MemDisk::from_bytes(
+        src.bytes()[(10 * MIB) as usize..(16 * MIB - 4096) as usize].to_vec(),
+        512,
+    );
+    let p = plan(&layout, 64 * MIB, 512, 0, false).unwrap();
+    let mut w = target_writer(MemDisk::new(64 * MIB, 512), &p);
+    clone_disk(
+        &mut Short { disk: &mut src, snap },
+        &src_table,
+        &p,
+        &mut w,
+        &progress(),
+        &mut || false,
+    )
+    .unwrap();
+    let dst = w.finish().unwrap();
+    let (s, e) = ((10 * MIB) as usize, (16 * MIB) as usize);
+    assert!(src.bytes()[s..e] == dst.bytes()[s..e]);
+}

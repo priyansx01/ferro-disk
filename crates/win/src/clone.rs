@@ -66,4 +66,7 @@ impl Sources for WinSources {
             None => (&mut self.disk, disk_offset),
         }
     }
+    fn disk(&mut self) -> &mut dyn BlockDevice {
+        &mut self.disk
+    }
 }
