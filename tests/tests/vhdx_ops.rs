@@ -110,7 +110,11 @@ fn free_letter() -> char {
 }
 
 fn chkdsk_clean(path: &Path) {
-    let out = std::process::Command::new("chkdsk").arg(path).output().unwrap();
+    // chkdsk takes "E:" or a mount-point folder without its trailing
+    // backslash.
+    let s = path.display().to_string();
+    let arg = s.trim_end_matches('\\');
+    let out = std::process::Command::new("chkdsk").arg(arg).output().unwrap();
     assert_eq!(
         out.status.code(),
         Some(0),

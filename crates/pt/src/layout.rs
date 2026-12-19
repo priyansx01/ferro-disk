@@ -67,9 +67,20 @@ pub fn build(l: &Layout, old: &PartitionTable) -> Result<Table, LayoutError> {
                 };
                 let type_guid: Guid = t.parse().map_err(|_| LayoutError::BadType(t.clone()))?;
                 let uid: Option<Guid> = p.uid.parse().ok();
-                let old_slot = uid.and_then(|u| {
-                    old_gpt.and_then(|o| o.entries.iter().position(|e| !e.is_empty() && e.unique_guid == u))
-                });
+                // A partition the plan created earlier in the same Apply has
+                // no GUID in the layout yet; find it by its place on the
+                // disk so it keeps the GUID it was given.
+                let old_slot = match uid {
+                    Some(u) => old_gpt
+                        .and_then(|o| o.entries.iter().position(|e| !e.is_empty() && e.unique_guid == u)),
+                    None if p.orig.is_none() => old_gpt.and_then(|o| {
+                        o.entries.iter().position(|e| {
+                            !e.is_empty() && e.first_lba == p.start / ss && e.last_lba + 1 == p.end() / ss
+                        })
+                    }),
+                    None => None,
+                };
+                let uid = uid.or_else(|| old_slot.and_then(|s| old_gpt.map(|o| o.entries[s].unique_guid)));
                 let old_attrs = old_slot
                     .and_then(|s| old_gpt.map(|o| o.entries[s].attributes))
                     .unwrap_or(0);
@@ -127,7 +138,9 @@ pub fn build(l: &Layout, old: &PartitionTable) -> Result<Table, LayoutError> {
             let mut pending = Vec::new();
             for p in l.parts.iter().filter(|p| !p.logical) {
                 let e = to_entry(p)?;
-                let old_slot = p.orig.and_then(|(s, n)| {
+                // Partitions created earlier in the same Apply are found by
+                // where they are now.
+                let old_slot = Some(p.orig.unwrap_or((p.start, p.len))).and_then(|(s, n)| {
                     old_mbr.and_then(|o| {
                         o.primaries.iter().position(|q| {
                             !q.is_empty()
@@ -144,6 +157,19 @@ pub fn build(l: &Layout, old: &PartitionTable) -> Result<Table, LayoutError> {
                     }
                     _ => pending.push(e),
                 }
+            }
+            // New primaries take the lowest free slots before a new
+            // extended entry does, so Windows numbers them from 1.
+            let old_ext_slot = old_mbr.and_then(|o| o.extended()).map(|(s, _)| s);
+            pending.sort_by_key(|e| e.start_lba);
+            let reserved = old_ext_slot.filter(|s| l.extended_span().is_some() && free_slots.contains(s));
+            for e in std::mem::take(&mut pending) {
+                let pos = free_slots
+                    .iter()
+                    .position(|&x| Some(x) != reserved)
+                    .ok_or(mbr::MbrProblem::OutOfRange { slot: 4 })?;
+                let slot = free_slots.remove(pos);
+                m.primaries[slot] = e;
             }
             let logicals: Vec<_> = l.parts.iter().filter(|p| p.logical).collect();
             if let Some((es, ee)) = l.extended_span() {
@@ -178,10 +204,6 @@ pub fn build(l: &Layout, old: &PartitionTable) -> Result<Table, LayoutError> {
                     };
                     m.logicals.push(Logical { ebr_lba, entry: e });
                 }
-            }
-            for e in pending {
-                let slot = free_slots.remove(0);
-                m.primaries[slot] = e;
             }
             m.validate()?;
             Ok(Table::Mbr(m))
