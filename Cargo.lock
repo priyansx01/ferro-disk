@@ -1449,6 +1449,11 @@ dependencies = [
 [[package]]
 name = "ferrodisk-tools"
 version = "0.1.0"
+dependencies = [
+ "blake3",
+ "serde",
+ "tempfile",
+]
 
 [[package]]
 name = "ferrodisk-win"

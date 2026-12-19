@@ -181,3 +181,13 @@ Design note: scanning only reads. A found partition goes back through the planne
 | P7-7 | Carving makes up files from fragments | Only whole files from header to end marker within a size limit are carved; fragmented files aren't | `finds_each_kind_on_cluster_boundaries` | 7 | tested |
 | P7-8 | A partition found only from its backup is restored with a broken first sector | Planned: copy the backup boot sector to the start as part of the restore. Until then the scan says the first sector is damaged | — | 7 | planned |
 
+## Phase 8 pre-mortem (free-up-space tools)
+
+| # | Failure | Guard | Test | Phase | Status |
+| --- | --- | --- | --- | --- | --- |
+| P8-1 | The space analyser counts space twice or never finishes (symbolic links, junctions) | Links and reparse points are not followed; unreadable folders are listed with the reason | `walk_counts_sizes_and_largest` | 8 | tested |
+| P8-2 | Two different files are shown as duplicates, and the user deletes the only copy | Grouped by size, then the hash of the first 64 KiB, then the hash of the whole file; files that differ only at the end are kept apart | `same_content_grouped_same_size_different_content_not` | 8 | tested |
+| P8-3 | The junk cleaner deletes something the user didn't pick, or a file a program is still using | Preview first; only ticked files are deleted, each re-checked to be inside a temp folder and unchanged for a while; files in use are skipped and reported | `preview_then_clean_only_what_was_ticked` | 8 | tested |
+| P8-4 | Moving an app or folder breaks it (L7, L8) | Planned: copier that keeps sparse files, streams, hard links, reparse points and ACLs, never copies root-folder attributes, then a junction and known-folder update. Not built | — | 8 | planned |
+| P8-5 | NTFS to FAT32, dynamic to basic | Not offered: no safe in-place conversion is built. The planner refuses dynamic disks (P2-10) | — | 8 | planned |
+
