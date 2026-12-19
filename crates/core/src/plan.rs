@@ -378,6 +378,18 @@ impl Layout {
         }
     }
 
+    /// The same layout as the PreOS agent sees it: Windows isn't running
+    /// there, so the partition holding it may be changed. Every other
+    /// protection (BitLocker, hibernation, dynamic disks) stays.
+    pub fn for_preos(mut self) -> Layout {
+        for p in &mut self.parts {
+            if p.protected.as_deref() == Some(crate::text::NOTE_SYSTEM_DISK) {
+                p.protected = None;
+            }
+        }
+        self
+    }
+
     /// Bytes partitions may use: after the first MiB, before the GPT
     /// backup area (rounded down to a MiB).
     pub fn usable(&self) -> (u64, u64) {

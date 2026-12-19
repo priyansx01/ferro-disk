@@ -9,6 +9,8 @@
 pub mod bus;
 
 #[cfg(windows)]
+pub mod adk;
+#[cfg(windows)]
 pub mod boot;
 #[cfg(windows)]
 pub mod clone;
