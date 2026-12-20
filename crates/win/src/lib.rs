@@ -31,6 +31,8 @@ pub mod query;
 #[cfg(windows)]
 pub mod raw;
 #[cfg(windows)]
+pub mod smart;
+#[cfg(windows)]
 pub mod vhdx;
 #[cfg(windows)]
 pub mod volops;

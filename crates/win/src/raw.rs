@@ -35,7 +35,7 @@ pub struct RawDisk {
     writable: bool,
 }
 
-fn open_handle(path: &str, write: bool) -> Result<Owned> {
+pub(crate) fn open_handle(path: &str, write: bool) -> Result<Owned> {
     let wide = to_wide(path);
     let access = if write {
         GENERIC_READ.0 | GENERIC_WRITE.0

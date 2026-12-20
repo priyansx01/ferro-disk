@@ -153,3 +153,16 @@ Design note: operations on the volume Windows runs from are queued in Windows as
 | P5-10 | Windows To Go | Not started | — | 5 | planned |
 | P5-11 | A power cut after the agent finished the job but before Windows started: on the next start the table no longer matches the job, so the agent refused it as changed and reported a failure (found by the VHDX agent test in CI) | The agent reads the newest finished plan from its journal; when it is this job on this disk it reports the job done and writes nothing | `queued_move_of_the_system_partition_survives_a_forced_power_off`, `agent_runs_a_queued_move_and_resumes_after_a_kill` | 5 | tested |
 
+## Phase 6 pre-mortem (health)
+
+Design note: health checks only read. SMART comes from the drive's own data (NVMe health log, ATA attributes and thresholds) and is turned into Good / Warning / Bad with a plain reason for each. The surface test reads every sector, narrowing a failed read down to the exact sectors, and stops at a time limit with a partial map.
+
+| # | Failure | Guard | Test | Phase | Status |
+| --- | --- | --- | --- | --- | --- |
+| P6-1 | A failing drive is shown as healthy, or a healthy one as failing | Status follows the drive's own failure thresholds and critical-warning bits; reallocated, pending and uncorrectable counts give a warning with the number; cable CRC errors are named as a cable problem | `healthy_ata_drive`; `pending_sectors_warn_and_threshold_fails`; `nvme_log_fields` | 6 | tested |
+| P6-2 | A disk without SMART (virtual, many USB bridges) errors out or shows nonsense | Both queries fall back to "not available" | `health_and_surface_scan_on_a_vhdx` | 6 | guarded |
+| P6-3 | A surface test stops at the first bad sector, or its map is vague | Failed reads are split in half until single sectors are found; neighbouring bad sectors are merged into ranges | `finds_exact_bad_sectors` | 6 | tested |
+| P6-4 | The surface test sits at 99% for hours (L15) | A time limit stops it with what it has checked, marked partial; progress follows bytes read | `stops_at_the_time_limit_with_what_it_has` | 6 | tested |
+| P6-5 | A health check or benchmark writes to the disk | Health, surface test and benchmark only read (they never take a write token) | `bench_reads_and_reports_positive_speeds` | 6 | tested |
+| P6-6 | Secure erase wipes the wrong drive or bricks it mid-erase | Not offered yet; it needs ATA Security / NVMe Sanitize support on real hardware and a frozen-state check. The existing wipe (Phase 2) covers partitions | — | 6 | planned |
+
