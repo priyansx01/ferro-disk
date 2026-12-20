@@ -32,6 +32,7 @@ anyhow = "1.0.105"
 blake3 = "1.8.9"
 clap = { version = "4.6.10", features = ["derive"] }
 crc32fast = "1.5.6"
+ntfs = "0.4.0"
 proptest = "1.12.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

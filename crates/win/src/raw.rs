@@ -18,9 +18,9 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::IO::{OVERLAPPED, OVERLAPPED_0, OVERLAPPED_0_0};
 use windows::Win32::System::Ioctl::{
-    DISK_GEOMETRY_EX, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, IOCTL_DISK_UPDATE_PROPERTIES,
-    IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR,
-    STORAGE_PROPERTY_QUERY, StorageAccessAlignmentProperty,
+    DISK_GEOMETRY_EX, GET_LENGTH_INFORMATION, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, IOCTL_DISK_GET_LENGTH_INFO,
+    IOCTL_DISK_UPDATE_PROPERTIES, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery,
+    STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR, STORAGE_PROPERTY_QUERY, StorageAccessAlignmentProperty,
 };
 use windows::core::PCWSTR;
 
@@ -142,8 +142,40 @@ impl RawDisk {
         })
     }
 
+    /// Opens a volume, or a shadow copy's device
+    /// (`\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopyN`), for reading. Its
+    /// size comes from IOCTL_DISK_GET_LENGTH_INFO, which volumes answer;
+    /// `sector` is the sector size of the disk it lives on.
+    pub fn open_volume_device(path: &str, sector: u32) -> Result<RawDisk> {
+        let h = open_handle(path, false)?;
+        let mut out = vec![0u8; std::mem::size_of::<GET_LENGTH_INFORMATION>()];
+        // IOCTL_DISK_GET_LENGTH_INFO: no input; GET_LENGTH_INFORMATION out
+        // with the length in bytes.
+        ioctl::call(
+            h.raw(),
+            IOCTL_DISK_GET_LENGTH_INFO,
+            "IOCTL_DISK_GET_LENGTH_INFO",
+            &[],
+            &mut out,
+        )?;
+        let info: GET_LENGTH_INFORMATION = ioctl::read_struct(&out);
+        Ok(RawDisk {
+            h,
+            path: path.to_string(),
+            len: info.Length as u64,
+            logical: sector,
+            physical: sector,
+            writable: false,
+        })
+    }
+
     pub fn path(&self) -> &str {
         &self.path
+    }
+
+    /// Treats the device as `len` bytes long (never longer than it says).
+    pub(crate) fn limit_len(&mut self, len: u64) {
+        self.len = self.len.min(len);
     }
 
     /// Tells Windows to re-read the partition table

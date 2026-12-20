@@ -75,7 +75,7 @@ jobs:
       # One step per test, so a run that freezes the machine still shows
       # which test was running (steps that finished keep their result).
       - name: Build VHDX tests
-        run: cargo test -p ferrodisk-tests --test vhdx --test vhdx_ops --test vhdx_moves --no-run
+        run: cargo test -p ferrodisk-tests --test vhdx --test vhdx_ops --test vhdx_moves --test vhdx_clone --no-run
       - name: "VHDX: vhdx::vhdx_roundtrip_1000_files"
         timeout-minutes: 20
         run: .github/scripts/run.sh "vhdx::vhdx_roundtrip_1000_files" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx -- --ignored --exact vhdx_roundtrip_1000_files --test-threads=1
@@ -127,6 +127,15 @@ jobs:
       - name: "VHDX: vhdx_moves::vhdx_logical_to_primary_keeps_files"
         timeout-minutes: 20
         run: .github/scripts/run.sh "vhdx_moves::vhdx_logical_to_primary_keeps_files" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx_moves -- --ignored --exact vhdx_logical_to_primary_keeps_files --test-threads=1
+      - name: "VHDX: vhdx_clone::vhdx_clone_offline_to_larger_disk"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx_clone::vhdx_clone_offline_to_larger_disk" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx_clone -- --ignored --exact vhdx_clone_offline_to_larger_disk --test-threads=1
+      - name: "VHDX: vhdx_clone::vhdx_clone_live_from_shadow_copies"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx_clone::vhdx_clone_live_from_shadow_copies" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx_clone -- --ignored --exact vhdx_clone_live_from_shadow_copies --test-threads=1
+      - name: "VHDX: vhdx_clone::offline_hive_gets_the_clones_c_drive"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx_clone::offline_hive_gets_the_clones_c_drive" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx_clone -- --ignored --exact offline_hive_gets_the_clones_c_drive --test-threads=1
       # vhdx-steps-end
       - name: Harness roundtrip (1 GiB, 1000 files)
         run: .github/scripts/run.sh "vhdx roundtrip" cargo xtask vhdx roundtrip --size 1GiB --files 1000 --budget 256MiB

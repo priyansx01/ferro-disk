@@ -4,7 +4,7 @@ Each phase ends with `cargo build`, `cargo clippy -- -D warnings` and `cargo tes
 
 Legend: **[x]** built and tested (tests pass on Linux, or in Windows CI where noted). **[~]** built and compiles for Windows, but not yet seen working on real Windows. **[ ]** not started.
 
-**Current phase:** Phase 3 built; see notes under each phase.
+**Current phase:** Phase 4 partly built (clone engine and live source; boot steps not yet seen working); see notes under each phase.
 
 ## Phase 0: workspace, safety guard, VHDX harness
 - [x] Pre-mortem written and added to FAILURE-MODES.md (P0-1 to P0-13)
@@ -74,12 +74,16 @@ Notes:
 - The journal file grows to about 70 MiB on its first move, because the hash list sits after a 64 MiB staging area. Making it sparse is a small later fix.
 
 ## Phase 4: clone and Migrate OS
-- [ ] Used-block and sector clone; larger/smaller target with per-partition resize
-- [ ] VSS source with final delta sync
-- [ ] bcdboot, new GUIDs, MountedDevices fix, boot order, recovery partition move + reagentc
-- [ ] "Move Windows to a new disk" wizard
+- [x] Pre-mortem added to FAILURE-MODES.md (P4-1 to P4-13)
+- [x] `ferrodisk-clone`: used-block map (NTFS `$Bitmap` via the `ntfs` crate, FAT32 FAT, anything else whole), copy with BLAKE3 read-back check, new disk and partition IDs, MBR boot code kept, last NTFS partition grown on a larger target; checked on mkntfs and mkfs.vfat images
+- [x] Windows: VSS shadow copies (through WMI's `Win32_ShadowCopy`) as live sources, offline and live clone of a two-volume VHDX onto a larger VHDX with hashes, chkdsk and both disks online (`vhdx_clone`, passes in the `vhdx` CI job)
+- [~] MountedDevices fix in the clone's offline SYSTEM hive (tested on a stand-in hive in CI); `bcdboot` and one-time boot order commands built but not run (they'd touch the runner's own boot setup)
+- [ ] Smaller target with per-partition shrink (refused for now, with what to shrink first)
+- [ ] Sector-by-sector mode, final delta sync after a live clone, BitLocker suspend, recovery partition move with `reagentc`
+- [ ] Storage-driver check against INACCESSIBLE_BOOT_DEVICE
+- [ ] "Move Windows to a new disk" wizard in the window
 - [ ] Self-hosted Windows runner with Hyper-V
-- Exit: cloned Windows VHDX boots as C: in Hyper-V
+- Exit: cloned Windows VHDX boots as C: in Hyper-V. **Not met**: GitHub's hosted runners can't run Hyper-V guests, so no cloned Windows has been started yet.
 
 ## Phase 5: PreOS
 - [ ] WinPE agent, one-time boot entry, text progress, return to Windows

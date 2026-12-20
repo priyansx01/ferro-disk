@@ -9,6 +9,10 @@
 pub mod bus;
 
 #[cfg(windows)]
+pub mod boot;
+#[cfg(windows)]
+pub mod clone;
+#[cfg(windows)]
 pub mod deps;
 #[cfg(windows)]
 pub mod devwatch;
@@ -30,6 +34,8 @@ pub mod vhdx;
 pub mod volops;
 #[cfg(windows)]
 pub mod volumes;
+#[cfg(windows)]
+pub mod vss;
 #[cfg(windows)]
 mod wide;
 
