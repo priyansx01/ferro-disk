@@ -106,6 +106,9 @@ jobs:
       - name: "VHDX: vhdx::dependency_scan_reads_this_pc"
         timeout-minutes: 20
         run: .github/scripts/run.sh "vhdx::dependency_scan_reads_this_pc" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx -- --ignored --exact dependency_scan_reads_this_pc --test-threads=1
+      - name: "VHDX: vhdx::health_and_surface_scan_on_a_vhdx"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx::health_and_surface_scan_on_a_vhdx" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx -- --ignored --exact health_and_surface_scan_on_a_vhdx --test-threads=1
       - name: "VHDX: vhdx_ops::vhdx_create_format_label_letter"
         timeout-minutes: 20
         run: .github/scripts/run.sh "vhdx_ops::vhdx_create_format_label_letter" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx_ops -- --ignored --exact vhdx_create_format_label_letter --test-threads=1
