@@ -62,7 +62,7 @@ Notes:
 - [x] Built from basic operations (`core::compose`): resize-with-move, extend into non-adjacent space, allocate space from one partition to another, split (files stay in the first part), align
 - [x] Primary ↔ logical (MBR, table only), MBR ↔ GPT for data disks (table only; up to 4 partitions to MBR)
 - [x] Resume after a restart: the journal keeps the plan's base layout, so `exec::resume` carries on from the operation and chunk it stopped at
-- [x] All of the above on Windows: `vhdx_moves` (NTFS move stopped half-way and resumed, then moved back, with file hashes and chkdsk; MBR ↔ GPT with files; logical → primary) passes in the `vhdx` CI job
+- [~] All of the above on Windows (`vhdx_moves`). Conversions and logical → primary pass. **The NTFS move stopped half-way and resumed is not reliable on Windows**: it passed 14 CI runs in a row, then froze the whole CI machine on six of seven runs (no log, not even the step time limit fired). The cause isn't found; see P3-19. Don't use moves on a real disk until it is
 - [ ] Merge partitions that both hold files (needs the file-level copier, so it isn't offered)
 - [ ] Restart Manager list of programs holding a volume
 - [ ] Shutdown block, sleep prevention and AC-power check around Apply
