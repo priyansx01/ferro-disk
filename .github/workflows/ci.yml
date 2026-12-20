@@ -72,7 +72,10 @@ jobs:
       - name: Clean harness
         run: cargo xtask vhdx cleanup
       - name: VHDX integration tests
-        run: .github/scripts/run.sh "vhdx tests" cargo test -p ferrodisk-tests --test vhdx --test vhdx_ops --test vhdx_moves -- --ignored --test-threads=1
+        # These normally take about ten minutes. A hang is stopped here, so
+        # its last lines are kept, rather than at the job's six-hour limit.
+        timeout-minutes: 40
+        run: .github/scripts/run.sh "vhdx tests" timeout --kill-after=60 1800 cargo test -p ferrodisk-tests --test vhdx --test vhdx_ops --test vhdx_moves -- --ignored --test-threads=1
       - name: Harness roundtrip (1 GiB, 1000 files)
         run: .github/scripts/run.sh "vhdx roundtrip" cargo xtask vhdx roundtrip --size 1GiB --files 1000 --budget 256MiB
       - name: Clean harness
