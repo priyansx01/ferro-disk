@@ -75,7 +75,7 @@ jobs:
       # One step per test, so a run that freezes the machine still shows
       # which test was running (steps that finished keep their result).
       - name: Build VHDX tests
-        run: cargo test -p ferrodisk-tests --test vhdx --test vhdx_ops --test vhdx_moves --test vhdx_clone --no-run
+        run: cargo test -p ferrodisk-tests --test vhdx --test vhdx_ops --test vhdx_moves --test vhdx_clone --test vhdx_tools --no-run
       - name: "VHDX: vhdx::vhdx_roundtrip_1000_files"
         timeout-minutes: 20
         run: .github/scripts/run.sh "vhdx::vhdx_roundtrip_1000_files" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx -- --ignored --exact vhdx_roundtrip_1000_files --test-threads=1
@@ -139,6 +139,9 @@ jobs:
       - name: "VHDX: vhdx_clone::offline_hive_gets_the_clones_c_drive"
         timeout-minutes: 20
         run: .github/scripts/run.sh "vhdx_clone::offline_hive_gets_the_clones_c_drive" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx_clone -- --ignored --exact offline_hive_gets_the_clones_c_drive --test-threads=1
+      - name: "VHDX: vhdx_tools::tools_on_an_ntfs_vhdx"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx_tools::tools_on_an_ntfs_vhdx" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx_tools -- --ignored --exact tools_on_an_ntfs_vhdx --test-threads=1
       # vhdx-steps-end
       - name: PreOS agent on a VHDX
         run: .github/scripts/run.sh "PreOS agent test" cargo test -p ferrodisk-preos --test vhdx_agent -- --ignored --test-threads=1

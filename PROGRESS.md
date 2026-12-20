@@ -4,7 +4,7 @@ Each phase ends with `cargo build`, `cargo clippy -- -D warnings` and `cargo tes
 
 Legend: **[x]** built and tested (tests pass on Linux, or in Windows CI where noted). **[~]** built and compiles for Windows, but not yet seen working on real Windows. **[ ]** not started.
 
-**Current phase:** Phase 7 partly built (scan, restore, NTFS undelete, carving on images); see notes under each phase.
+**Current phase:** Phase 8 partly built (space, duplicates, junk cleaner); see notes under each phase.
 
 ## Phase 0: workspace, safety guard, VHDX harness
 - [x] Pre-mortem written and added to FAILURE-MODES.md (P0-1 to P0-13)
@@ -117,11 +117,14 @@ Notes:
 - Exit: 100% of seeded deleted partitions and ≥95% of seeded files recovered. **Partly met** on images: every seeded lost partition (two cases) and the seeded deleted file were recovered; a larger seeded set on VHDX is still to do.
 
 ## Phase 8: tools
-- [ ] Treemap, large files, duplicates, junk cleaner with preview
-- [ ] App/folder mover with junctions and known-folder updates
-- [ ] BitLocker manager, VHD manager
-- [ ] NTFS↔FAT32 (safe subset), dynamic→basic (optional)
-- Exit: every tool has a VHDX test; unsupported cases listed in UI and guide
+- [x] Pre-mortem added to FAILURE-MODES.md (P8-1 to P8-5)
+- [x] Space analyser (folder sizes, largest files, squarified treemap layout), duplicates (size, then BLAKE3), junk cleaner with preview, all tested on temporary folders
+- [ ] Treemap and tools in the window
+- [ ] App/folder mover with junctions and known-folder updates (needs the file-level copier)
+- [~] BitLocker: lock state is detected and locked volumes are refused (Phase 1); suspend and manage not built. VHD manager: the harness's create, attach, detach and delete (Phase 0) work, but there is no user-facing VHD manager yet
+- [ ] NTFS↔FAT32 (safe subset), dynamic→basic (not offered)
+- [x] VHDX test for the three tools on a real NTFS volume (`vhdx_tools`): exact sizes, a junction that must not be counted or followed, a folder that can't be listed reported with its reason (checked by the tools crate's Linux test; the Windows runner holds the backup privilege, so it can list a folder denied to everyone), one duplicate group, and the cleaner keeping a file held open, a recent file and a file reached through a junction out of Temp. Passes in the `vhdx` CI job
+- Exit: every tool has a VHDX test; unsupported cases listed in UI and guide. **Not met**: the VHDX test covers the space walk, duplicates and junk cleaner, but the tools aren't in the window yet; the unsupported cases are listed in the user guide.
 
 ## Phase 9: polish and release
 - [ ] CLI parity, logs and exportable reports
