@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, DeleteVolumeMountPointW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    OPEN_EXISTING, SetVolumeLabelW, SetVolumeMountPointW,
+    IOCTL_VOLUME_OFFLINE, IOCTL_VOLUME_ONLINE, OPEN_EXISTING, SetVolumeLabelW, SetVolumeMountPointW,
 };
 use windows::Win32::System::Ioctl::{
     FSCTL_DISMOUNT_VOLUME, FSCTL_EXTEND_VOLUME, FSCTL_LOCK_VOLUME, FSCTL_SHRINK_VOLUME,
@@ -32,8 +32,9 @@ pub struct WinVolumes {
     disk_path: String,
     disk_number: u32,
     sector: u32,
-    /// Locked, dismounted volumes, released on the next rescan.
-    held: Vec<Owned>,
+    /// Locked, dismounted volumes (handle and GUID path), released on the
+    /// next rescan.
+    held: Vec<(Owned, String)>,
 }
 
 fn e(err: WinError) -> ExecError {
@@ -98,7 +99,7 @@ impl WinVolumes {
             &mut [],
         )
         .map_err(e)?;
-        self.held.push(h);
+        self.held.push((h, vol.to_string()));
         Ok(())
     }
 }
@@ -154,14 +155,39 @@ impl Volumes for WinVolumes {
     }
 
     fn rescan(&mut self) -> std::result::Result<(), ExecError> {
-        // Keep the locked volumes dismounted while Windows reads the new
-        // table: unlocked first, NTFS mounts again at once and a volume
-        // Windows then removes can stay mounted out of sight, blocking
-        // writes to its sectors.
+        // A volume unlocked before Windows reads the new table can have NTFS
+        // mount on it again, and a volume Windows then removes can stay
+        // mounted out of sight, blocking writes to its sectors. Holding the
+        // lock through the re-read instead can leave the re-read waiting
+        // for that handle for good. So each locked volume is taken offline
+        // (nothing mounts on an offline volume), unlocked, and only then is
+        // the table read again; volumes that are still there afterwards are
+        // brought back online.
+        let mut offlined = Vec::new();
+        for (h, guid) in self.held.drain(..) {
+            if ioctl::call(
+                h.raw(),
+                IOCTL_VOLUME_OFFLINE,
+                "IOCTL_VOLUME_OFFLINE",
+                &[],
+                &mut [],
+            )
+            .is_ok()
+            {
+                offlined.push(guid);
+            }
+            drop(h); // unlocks
+        }
         let d = RawDisk::open_read(&self.disk_path).map_err(e)?;
         d.update_properties().map_err(e)?;
+        drop(d);
         std::thread::sleep(Duration::from_millis(500));
-        self.held.clear(); // unlocks
+        for guid in offlined {
+            // Gone when its partition was deleted or changed; nothing to do.
+            if let Ok(h) = open_volume_rw(&guid) {
+                let _ = ioctl::call(h.raw(), IOCTL_VOLUME_ONLINE, "IOCTL_VOLUME_ONLINE", &[], &mut []);
+            }
+        }
         Ok(())
     }
 
