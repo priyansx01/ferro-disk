@@ -135,3 +135,21 @@ Design note: a clone copies each partition to the same offset on an empty target
 | P4-12 | BitLocker on the source makes the clone unreadable or asks for the recovery key (L17) | Planned: suspend protection for one restart before a clone. Until then, BitLocker-locked volumes are refused as before | `protected_partitions_refuse_changes` | 4 | planned |
 | P4-13 | The cloned Windows has never been seen to boot | Planned: a self-hosted runner with Hyper-V boots a cloned Windows VHDX. GitHub's hosted runners can't run Hyper-V guests | — | 4 | planned |
 
+## Phase 5 pre-mortem (PreOS)
+
+Design note: operations on the volume Windows runs from are queued in Windows as a job file (the plan, the disk's identity, a BLAKE3 hash of the file) and run by an agent inside WinPE, through the same executor and journal as in Windows. WinPE starts once through `bootsequence`, so the PC comes back to Windows even if the agent fails.
+
+| # | Failure | Guard | Test | Phase | Status |
+| --- | --- | --- | --- | --- | --- |
+| P5-1 | WinPE numbers disks differently, so the agent changes the wrong disk | The disk is found by model, serial, size and sector size, exactly once; zero or two matches stop the agent with a plain message | `disk_is_found_by_identity_not_number` | 5 | tested |
+| P5-2 | The disk changed between queuing and the restart (another OS, a second tool) | The job carries the table fingerprint; a different table is refused unless this job's own journal shows it already started there | `disk_is_found_by_identity_not_number` | 5 | tested |
+| P5-3 | A torn or edited job file runs something the user never saw | The file's first line holds a BLAKE3 hash of the rest; it is written to a temporary name and renamed into place | `job_file_round_trips_and_refuses_damage` | 5 | tested |
+| P5-4 | A forced power-off in WinPE destroys the partition being moved | The agent runs the plan through the journalled executor; on the next start it resumes from the journal | `queued_move_of_the_system_partition_survives_a_forced_power_off`; `agent_runs_a_queued_move_and_resumes_after_a_kill` | 5 | tested |
+| P5-5 | The Windows partition is changed while Windows runs, or PreOS mode leaks into Windows | The planner protects the running Windows partition; only the agent's layout lifts that one protection (BitLocker, hibernation and the rest stay), and only the guard in PreOS mode accepts the system disk | `the_system_partition_is_changed_only_in_preos_mode` | 5 | tested |
+| P5-6 | Progress in WinPE jumps backwards or sits silent for hours (L13) | One line a second: step, phase, a percentage that never drops, speed, time left, and a "still working" note after 30 s without progress; every step is logged to the result file | `lines_read_plainly`; `progress_reaches_100_and_never_drops` | 5 | tested |
+| P5-7 | The PC is left stuck in WinPE after the job | The agent entry is started with `bootsequence` (next start only), never made the default; the entries are removed afterwards | `one_time_boot_never_changes_the_default` | 5 | guarded |
+| P5-8 | The WinPE image is built wrong, or needs tools that aren't there | Media steps follow the ADK's own tools (copype, DISM, MakeWinPEMedia); the ADK and its WinPE add-on are found before offering it. Building media hasn't run yet: GitHub's runners don't have the WinPE add-on | `steps_end_with_the_media_and_commit_the_image` | 5 | guarded |
+| P5-9 | A queued move doesn't complete in a real WinPE boot, or after a forced power-off there | Planned: a Hyper-V VM boots the built media and runs a queued move, with a forced power-off. Needs a self-hosted runner | — | 5 | planned |
+| P5-10 | Windows To Go | Not started | — | 5 | planned |
+| P5-11 | A power cut after the agent finished the job but before Windows started: on the next start the table no longer matches the job, so the agent refused it as changed and reported a failure (found by the VHDX agent test in CI) | The agent reads the newest finished plan from its journal; when it is this job on this disk it reports the job done and writes nothing | `queued_move_of_the_system_partition_survives_a_forced_power_off`, `agent_runs_a_queued_move_and_resumes_after_a_kill` | 5 | tested |
+

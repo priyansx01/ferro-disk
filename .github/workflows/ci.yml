@@ -137,6 +137,8 @@ jobs:
         timeout-minutes: 20
         run: .github/scripts/run.sh "vhdx_clone::offline_hive_gets_the_clones_c_drive" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx_clone -- --ignored --exact offline_hive_gets_the_clones_c_drive --test-threads=1
       # vhdx-steps-end
+      - name: PreOS agent on a VHDX
+        run: .github/scripts/run.sh "PreOS agent test" cargo test -p ferrodisk-preos --test vhdx_agent -- --ignored --test-threads=1
       - name: Harness roundtrip (1 GiB, 1000 files)
         run: .github/scripts/run.sh "vhdx roundtrip" cargo xtask vhdx roundtrip --size 1GiB --files 1000 --budget 256MiB
       - name: Clean harness

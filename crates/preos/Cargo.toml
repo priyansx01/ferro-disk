@@ -1,12 +1,34 @@
 [package]
 name = "ferrodisk-preos"
-description = "Ferrodisk WinPE agent and boot-media builder"
+description = "Ferrodisk PreOS (WinPE) agent: queued jobs, one-time boot, progress"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+ferrodisk-core.workspace = true
+ferrodisk-fs.workspace = true
+ferrodisk-pt.workspace = true
+blake3.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+ferrodisk-win.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+# Lets a release build write to a confirmed real disk (see ferrodisk-core).
+physical-writes = ["ferrodisk-core/physical-writes"]
+
+[target.'cfg(windows)'.dev-dependencies]
+xtask = { path = "../../xtask" }
+ferrodisk-win.workspace = true

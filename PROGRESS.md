@@ -4,7 +4,7 @@ Each phase ends with `cargo build`, `cargo clippy -- -D warnings` and `cargo tes
 
 Legend: **[x]** built and tested (tests pass on Linux, or in Windows CI where noted). **[~]** built and compiles for Windows, but not yet seen working on real Windows. **[ ]** not started.
 
-**Current phase:** Phase 4 partly built (clone engine and live source; boot steps not yet seen working); see notes under each phase.
+**Current phase:** Phase 5 partly built (agent and job file; nothing has booted into WinPE yet); see notes under each phase.
 
 ## Phase 0: workspace, safety guard, VHDX harness
 - [x] Pre-mortem written and added to FAILURE-MODES.md (P0-1 to P0-13)
@@ -86,10 +86,15 @@ Notes:
 - Exit: cloned Windows VHDX boots as C: in Hyper-V. **Not met**: GitHub's hosted runners can't run Hyper-V guests, so no cloned Windows has been started yet.
 
 ## Phase 5: PreOS
-- [ ] WinPE agent, one-time boot entry, text progress, return to Windows
-- [ ] Bootable USB/ISO builder with ADK detection
-- [ ] Windows To Go creator
-- Exit: queued move on a locked volume completes in a Hyper-V VM, including after a forced power-off
+- [x] Pre-mortem added to FAILURE-MODES.md (P5-1 to P5-10)
+- [x] `ferrodisk-preos`: job file with a BLAKE3 hash, disk found by identity rather than number, refusal when the disk changed (unless the job already started there), runs or resumes the plan through the journalled executor, console progress line, result file for Windows
+- [x] PreOS-mode layout (the running Windows partition may change; every other protection stays), guard in PreOS mode accepts the system disk; tested on memory disks including a forced power-off part-way through a move
+- [x] `ferrodisk-agent.exe`: runs a queued shrink and move against a VHDX in normal Windows, killed part-way and started again (`vhdx_agent`, passes in the `vhdx` CI job); it hasn't run inside WinPE yet
+- [~] One-time boot (`bcdedit` ramdisk entry plus `bootsequence`) and WinPE media steps (copype, DISM, MakeWinPEMedia) built as commands with tests; not run, because the runner has no WinPE add-on and changing its boot setup isn't safe
+- [~] ADK and WinPE add-on detection
+- [ ] Windows To Go
+- [ ] Queuing a PreOS job from the window
+- Exit: queued move on a locked volume completes in a Hyper-V VM, including after a forced power-off. **Not met in a VM** (needs a self-hosted Hyper-V runner). The same agent code finishes a queued move of the system partition after a forced power-off on a memory disk, and the agent executable finishes a move on a VHDX after being killed.
 
 ## Phase 6: health
 - [ ] ATA SMART, NVMe health log, temperature, plain-language status

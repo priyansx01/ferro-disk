@@ -1388,6 +1388,19 @@ version = "0.1.0"
 [[package]]
 name = "ferrodisk-preos"
 version = "0.1.0"
+dependencies = [
+ "blake3",
+ "ferrodisk-core",
+ "ferrodisk-fs",
+ "ferrodisk-pt",
+ "ferrodisk-win",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tracing",
+ "xtask",
+]
 
 [[package]]
 name = "ferrodisk-pt"
