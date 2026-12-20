@@ -526,7 +526,11 @@ fn arb_op(size: u64) -> impl Strategy<Value = Op> {
         1 => (id.clone(), prop::option::of(b'D'..=b'Z')).prop_map(|(id, c)| Op::SetLetter { id, letter: c.map(|c| c as char) }),
         1 => id.clone().prop_map(|id| Op::SetActive { id }),
         1 => (id.clone(), any::<bool>()).prop_map(|(id, hidden)| Op::SetHidden { id, hidden }),
-        1 => id.prop_map(|id| Op::Wipe { id: Some(id), method: WipeMethod::Zero }),
+        1 => id.clone().prop_map(|id| Op::Wipe { id: Some(id), method: WipeMethod::Zero }),
+        3 => (id.clone(), 0..mib).prop_map(|(id, s)| Op::Move { id, new_start: s * MIB }),
+        1 => (id.clone(), 0..size).prop_map(|(id, s)| Op::Move { id, new_start: s }),
+        1 => (id, any::<bool>()).prop_map(|(id, logical)| Op::SetLogical { id, logical }),
+        1 => prop_oneof![Just(Style::Gpt), Just(Style::Mbr)].prop_map(|to| Op::ConvertStyle { to }),
     ]
 }
 

@@ -138,9 +138,9 @@ pub fn build(l: &Layout, old: &PartitionTable) -> Result<Table, LayoutError> {
             let mut pending = Vec::new();
             for p in l.parts.iter().filter(|p| !p.logical) {
                 let e = to_entry(p)?;
-                // Partitions created earlier in the same Apply are found by
-                // where they are now.
-                let old_slot = Some(p.orig.unwrap_or((p.start, p.len))).and_then(|(s, n)| {
+                // Found by where it is now (a partition created or moved by
+                // an earlier step of the same Apply), else where it was.
+                let find = |(s, n): (u64, u64)| {
                     old_mbr.and_then(|o| {
                         o.primaries.iter().position(|q| {
                             !q.is_empty()
@@ -149,7 +149,8 @@ pub fn build(l: &Layout, old: &PartitionTable) -> Result<Table, LayoutError> {
                                 && q.sectors * ss == n
                         })
                     })
-                });
+                };
+                let old_slot = find((p.start, p.len)).or_else(|| p.orig.and_then(find));
                 match old_slot {
                     Some(s) if free_slots.contains(&s) => {
                         free_slots.retain(|&x| x != s);

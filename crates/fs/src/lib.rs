@@ -9,3 +9,4 @@
 pub mod boot;
 pub mod exec;
 pub mod inventory;
+pub mod relocate;

@@ -32,8 +32,9 @@ pub struct WinVolumes {
     disk_path: String,
     disk_number: u32,
     sector: u32,
-    /// Locked, dismounted volumes, released on the next rescan.
-    held: Vec<Owned>,
+    /// Locked, dismounted volumes (handle and GUID path), released on the
+    /// next rescan.
+    held: Vec<(Owned, String)>,
 }
 
 fn e(err: WinError) -> ExecError {
@@ -77,6 +78,30 @@ impl WinVolumes {
             ExecError::Volume(format!("Windows didn't show a volume for partition {}.", part.id))
         })
     }
+
+    fn lock_and_dismount(&mut self, part: &PlanPart, vol: &str) -> std::result::Result<(), ExecError> {
+        let h = open_volume_rw(vol).map_err(e)?;
+        // FSCTL_LOCK_VOLUME: exclusive access; fails if a program has files
+        // open on the volume. No buffers.
+        ioctl::call(h.raw(), FSCTL_LOCK_VOLUME, "FSCTL_LOCK_VOLUME", &[], &mut []).map_err(|err| {
+            ExecError::Volume(format!(
+                "Windows couldn't lock the volume on partition {} because a program is using it. Close the program and try again. ({err})",
+                part.id
+            ))
+        })?;
+        // FSCTL_DISMOUNT_VOLUME: flush and dismount; the lock stays until
+        // the handle closes. No buffers.
+        ioctl::call(
+            h.raw(),
+            FSCTL_DISMOUNT_VOLUME,
+            "FSCTL_DISMOUNT_VOLUME",
+            &[],
+            &mut [],
+        )
+        .map_err(e)?;
+        self.held.push((h, vol.to_string()));
+        Ok(())
+    }
 }
 
 fn open_volume_rw(guid: &str) -> Result<Owned> {
@@ -116,31 +141,25 @@ impl Volumes for WinVolumes {
         let Some(vol) = self.find_volume(part, false).map_err(e)? else {
             return Ok(()); // no file system Windows mounted
         };
-        let h = open_volume_rw(&vol).map_err(e)?;
-        // FSCTL_LOCK_VOLUME: exclusive access; fails if a program has files
-        // open on the volume. No buffers.
-        ioctl::call(h.raw(), FSCTL_LOCK_VOLUME, "FSCTL_LOCK_VOLUME", &[], &mut []).map_err(|err| {
-            ExecError::Volume(format!(
-                "Windows couldn't lock the volume on partition {} because a program is using it. Close the program and try again. ({err})",
-                part.id
-            ))
-        })?;
-        // FSCTL_DISMOUNT_VOLUME: flush and dismount; the lock stays until
-        // the handle closes. No buffers.
-        ioctl::call(
-            h.raw(),
-            FSCTL_DISMOUNT_VOLUME,
-            "FSCTL_DISMOUNT_VOLUME",
-            &[],
-            &mut [],
-        )
-        .map_err(e)?;
-        self.held.push(h);
-        Ok(())
+        self.lock_and_dismount(part, &vol)
+    }
+
+    fn retake_offline(&mut self, part: &PlanPart) -> std::result::Result<(), ExecError> {
+        // Windows was still adding the volume back after the table write;
+        // give it time to finish, then lock whatever is there now.
+        std::thread::sleep(Duration::from_secs(2));
+        match self.find_volume(part, true).map_err(e)? {
+            Some(vol) => self.lock_and_dismount(part, &vol),
+            None => Ok(()),
+        }
     }
 
     fn rescan(&mut self) -> std::result::Result<(), ExecError> {
-        self.held.clear(); // unlocks
+        // Unlock first: holding a volume's lock while Windows reads the new
+        // table can leave the re-read waiting for that handle for good (seen
+        // as stuck CI runners). A move keeps the old volume from mounting
+        // again by other means (see `exec`).
+        self.held.clear();
         let d = RawDisk::open_read(&self.disk_path).map_err(e)?;
         d.update_properties().map_err(e)?;
         std::thread::sleep(Duration::from_millis(500));
@@ -179,6 +198,14 @@ impl Volumes for WinVolumes {
         }
         if let Some(c) = part.letter {
             let vol = self.volume(part)?;
+            let want = format!("{c}:\\");
+            if volumes::describe(&vol)
+                .mount_paths
+                .iter()
+                .any(|m| m.eq_ignore_ascii_case(&want))
+            {
+                return Ok(()); // already there
+            }
             let mp = to_wide(format!("{c}:\\"));
             let v = to_wide(&vol);
             // SAFETY: NUL-terminated strings that outlive the call.

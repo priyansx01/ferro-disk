@@ -246,8 +246,12 @@ impl BlockWrite for RawDisk {
         // SAFETY: `buf` is a live slice whose length WriteFile takes from the
         // slice; synchronous handle, so `ov` and `done` only need to outlive
         // the call.
-        unsafe { WriteFile(self.h.raw(), Some(buf), Some(&mut done), Some(&mut ov)) }
-            .map_err(|e| IoError::os(format!("write {}", self.path), std::io::Error::other(e)))?;
+        unsafe { WriteFile(self.h.raw(), Some(buf), Some(&mut done), Some(&mut ov)) }.map_err(|e| {
+            IoError::os(
+                format!("write {} at byte {offset} for {} bytes", self.path, buf.len()),
+                io_error(e),
+            )
+        })?;
         if done as usize != buf.len() {
             return Err(IoError::os(
                 format!("write {}", self.path),
@@ -284,4 +288,16 @@ pub(crate) fn open_volume_read(path: &str) -> Result<Owned> {
     }
     .map_err(|e| WinError::from_win("CreateFileW(volume)", e))?;
     Ok(Owned::new(h))
+}
+
+/// A Windows error as an `std::io::Error` with its Win32 code, so callers
+/// can tell an access-denied write (`ErrorKind::PermissionDenied`) from
+/// other failures.
+fn io_error(e: windows::core::Error) -> std::io::Error {
+    let hr = e.code().0 as u32;
+    if hr & 0xFFFF_0000 == 0x8007_0000 {
+        std::io::Error::from_raw_os_error((hr & 0xFFFF) as i32)
+    } else {
+        std::io::Error::other(e)
+    }
 }
