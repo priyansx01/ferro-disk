@@ -17,7 +17,7 @@ Debug builds, and any build without the `physical-writes` feature, can only writ
 | --- | --- | --- |
 | View | Disks, partitions, file systems, letters, used space, BitLocker/dynamic/Storage Spaces/USB/RAID flags | Images and a Windows CI runner |
 | Simple changes | Create, delete, format, label, letter, NTFS shrink and extend, initialise, wipe, hide, set active, type | VHDX on Windows CI, with chkdsk |
-| Moves | Move, resize with a move, extend into space that isn't next to the partition, take space from another partition, split, align | Images (200 kills) and VHDX on CI |
+| Moves | Move, resize with a move, extend into space that isn't next to the partition, take space from another partition, split, align | Images (200 kills). On Windows the VHDX move test can freeze the machine, cause not found yet: don't move partitions on a real disk |
 | Conversions | Primary ↔ logical, MBR ↔ GPT on data disks (up to 4 partitions to MBR) | VHDX on CI |
 | Clone | Whole disk to an empty disk of the same or larger size, offline or live from shadow copies; new disk IDs; the last NTFS partition grows | VHDX on CI |
 | PreOS | Queue a change to the Windows partition as a job; the agent runs and resumes it | Memory disks, and the agent on a VHDX in normal Windows |

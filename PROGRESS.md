@@ -4,7 +4,7 @@ Each phase ends with `cargo build`, `cargo clippy -- -D warnings` and `cargo tes
 
 Legend: **[x]** built and tested (tests pass on Linux, or in Windows CI where noted). **[~]** built and compiles for Windows, but not yet seen working on real Windows. **[ ]** not started.
 
-**Current phase:** all ten phases have a PR and pass Windows CI (build, clippy, tests and the VHDX jobs). Phases 0-3 are built and tested; 4-9 are partly built, mostly because the window is still read-only and some checks need a real PC or a Hyper-V VM. See notes under each phase, and the "Not met" exit criteria.
+**Current phase:** all ten phases have a PR. Build, clippy and tests pass on Linux and Windows. The VHDX job passes except the Windows move test, which can freeze the CI machine (P3-19, cause not found). Phases 0-2 are built and tested; 3-9 are partly built, because of that freeze, the read-only window and checks that need a real PC or a Hyper-V VM. See notes under each phase, and the "Not met" exit criteria.
 
 ## Phase 0: workspace, safety guard, VHDX harness
 - [x] Pre-mortem written and added to FAILURE-MODES.md (P0-1 to P0-13)
