@@ -71,11 +71,63 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Clean harness
         run: cargo xtask vhdx cleanup
-      - name: VHDX integration tests
-        # These normally take about ten minutes. A hang is stopped here, so
-        # its last lines are kept, rather than at the job's six-hour limit.
-        timeout-minutes: 40
-        run: .github/scripts/run.sh "vhdx tests" timeout --kill-after=60 1800 cargo test -p ferrodisk-tests --test vhdx --test vhdx_ops --test vhdx_moves -- --ignored --test-threads=1
+      # vhdx-steps-begin
+      # One step per test, so a run that freezes the machine still shows
+      # which test was running (steps that finished keep their result).
+      - name: Build VHDX tests
+        run: cargo test -p ferrodisk-tests --test vhdx --test vhdx_ops --test vhdx_moves --no-run
+      - name: "VHDX: vhdx::vhdx_roundtrip_1000_files"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx::vhdx_roundtrip_1000_files" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx -- --ignored --exact vhdx_roundtrip_1000_files --test-threads=1
+      - name: "VHDX: vhdx::vhdx_detaches_on_panic"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx::vhdx_detaches_on_panic" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx -- --ignored --exact vhdx_detaches_on_panic --test-threads=1
+      - name: "VHDX: vhdx::harness_handle_survives_disk_renumbering"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx::harness_handle_survives_disk_renumbering" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx -- --ignored --exact harness_handle_survives_disk_renumbering --test-threads=1
+      - name: "VHDX: vhdx::harness_vhdx_is_identified_as_virtual_in_harness"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx::harness_vhdx_is_identified_as_virtual_in_harness" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx -- --ignored --exact harness_vhdx_is_identified_as_virtual_in_harness --test-threads=1
+      - name: "VHDX: vhdx::not_elevated_message"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx::not_elevated_message" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx -- --ignored --exact not_elevated_message --test-threads=1
+      - name: "VHDX: vhdx::device_change_triggers_refresh"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx::device_change_triggers_refresh" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx -- --ignored --exact device_change_triggers_refresh --test-threads=1
+      - name: "VHDX: vhdx::read_handle_cannot_write"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx::read_handle_cannot_write" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx -- --ignored --exact read_handle_cannot_write --test-threads=1
+      - name: "VHDX: vhdx::inventory_lists_harness_vhdx"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx::inventory_lists_harness_vhdx" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx -- --ignored --exact inventory_lists_harness_vhdx --test-threads=1
+      - name: "VHDX: vhdx::inventory_matches_get_partition"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx::inventory_matches_get_partition" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx -- --ignored --exact inventory_matches_get_partition --test-threads=1
+      - name: "VHDX: vhdx::dependency_scan_reads_this_pc"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx::dependency_scan_reads_this_pc" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx -- --ignored --exact dependency_scan_reads_this_pc --test-threads=1
+      - name: "VHDX: vhdx_ops::vhdx_create_format_label_letter"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx_ops::vhdx_create_format_label_letter" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx_ops -- --ignored --exact vhdx_create_format_label_letter --test-threads=1
+      - name: "VHDX: vhdx_ops::vhdx_shrink_and_extend_keep_files"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx_ops::vhdx_shrink_and_extend_keep_files" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx_ops -- --ignored --exact vhdx_shrink_and_extend_keep_files --test-threads=1
+      - name: "VHDX: vhdx_ops::vhdx_wipe_hide_type_delete"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx_ops::vhdx_wipe_hide_type_delete" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx_ops -- --ignored --exact vhdx_wipe_hide_type_delete --test-threads=1
+      - name: "VHDX: vhdx_ops::vhdx_mbr_logicals_active_fat32"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx_ops::vhdx_mbr_logicals_active_fat32" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx_ops -- --ignored --exact vhdx_mbr_logicals_active_fat32 --test-threads=1
+      - name: "VHDX: vhdx_moves::vhdx_move_ntfs_interrupted_and_resumed"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx_moves::vhdx_move_ntfs_interrupted_and_resumed" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx_moves -- --ignored --exact vhdx_move_ntfs_interrupted_and_resumed --test-threads=1
+      - name: "VHDX: vhdx_moves::vhdx_convert_mbr_gpt_and_back_keeps_files"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx_moves::vhdx_convert_mbr_gpt_and_back_keeps_files" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx_moves -- --ignored --exact vhdx_convert_mbr_gpt_and_back_keeps_files --test-threads=1
+      - name: "VHDX: vhdx_moves::vhdx_logical_to_primary_keeps_files"
+        timeout-minutes: 20
+        run: .github/scripts/run.sh "vhdx_moves::vhdx_logical_to_primary_keeps_files" timeout --kill-after=60 900 cargo test -p ferrodisk-tests --test vhdx_moves -- --ignored --exact vhdx_logical_to_primary_keeps_files --test-threads=1
+      # vhdx-steps-end
       - name: Harness roundtrip (1 GiB, 1000 files)
         run: .github/scripts/run.sh "vhdx roundtrip" cargo xtask vhdx roundtrip --size 1GiB --files 1000 --budget 256MiB
       - name: Clean harness
