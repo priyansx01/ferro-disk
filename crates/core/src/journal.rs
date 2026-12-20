@@ -139,6 +139,11 @@ pub struct CopyState {
     pub verified: bool,
     /// Steps after the copy (boot sector fix, final table) are done.
     pub finished: bool,
+    /// The first bytes of the volume's boot sector (jump and OEM name),
+    /// saved before they were blanked so that nothing mounts the volume at
+    /// its old place during the move; written back at the new place.
+    #[serde(default)]
+    pub boot_head: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

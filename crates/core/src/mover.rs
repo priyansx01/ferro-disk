@@ -73,6 +73,7 @@ pub fn new_copy(src: u64, dst: u64, len: u64, chunk: u64) -> CopyState {
         done: 0,
         verified: false,
         finished: false,
+        boot_head: None,
     }
 }
 

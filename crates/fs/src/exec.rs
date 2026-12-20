@@ -135,6 +135,12 @@ pub fn plan_extents_for(base: &Layout, ops: &[Op]) -> Vec<Extent> {
     v
 }
 
+/// Bytes at the start of a boot sector (jump instruction and OEM name)
+/// that a move blanks at the old place.
+const BOOT_HEAD: usize = 11;
+/// What a move writes over them: no file system recognises it.
+const MOVING_MARK: [u8; BOOT_HEAD] = *b"\0\0\0FDMOVING";
+
 /// How many times a move locks its volume again after Windows refused a
 /// write.
 const MOVE_RETRIES: u32 = 4;
@@ -510,18 +516,32 @@ fn step<D: BlockWrite, V: Volumes, S: Store>(
                 //    mount, so a crash mid-move can't let anything write to
                 //    a half-moved volume.
                 vols.take_offline(old)?;
+                // While it is locked, blank the boot sector's jump and name,
+                // so no file system recognises the volume at its old place:
+                // Windows can keep the old volume around for a while after
+                // the table changes, and would mount it again once unlocked,
+                // refusing the copy's writes (or writing to it itself). The
+                // saved bytes are journalled first and go back at the new
+                // place after the copy.
+                let mut copy = mover::new_copy(old.start, new.start, old.len, mover::CHUNK);
+                let ss = w.device().logical_sector_size() as u64;
+                let mut sector = vec![0u8; ss as usize];
+                w.read_at(old.start, &mut sector)?;
+                copy.boot_head = Some(sector[..BOOT_HEAD].to_vec());
+                ctx.state.copy = Some(copy);
+                ctx.journal.record(ctx.state)?;
+                sector[..BOOT_HEAD].copy_from_slice(&MOVING_MARK);
+                w.write_at(old.start, &sector)?;
+                w.flush()?;
                 let mut parked = before.clone();
                 if let Some(p) = parked.parts.iter_mut().find(|p| p.id == *id) {
                     p.ptype = PartType::moving(before.style);
                 }
                 write_table(w, &layout::build(&parked, table_before)?)?;
                 vols.rescan()?;
-                // Windows removes the old volume in its own time; if it is
-                // still there, lock and dismount it again (and keep it so)
-                // so the copy can write.
+                // If Windows still shows the old volume, lock and dismount
+                // it again (and keep it so).
                 vols.take_offline(old)?;
-                ctx.state.copy = Some(mover::new_copy(old.start, new.start, old.len, mover::CHUNK));
-                ctx.journal.record(ctx.state)?;
             }
             // 2. Copy, verify (resumes from the journal).
             if !ctx.state.copy.as_ref().is_some_and(|c| c.finished) {
@@ -540,7 +560,16 @@ fn step<D: BlockWrite, V: Volumes, S: Store>(
                         r => break r?,
                     }
                 }
-                // 3. Point the boot sector at the new start.
+                // 3. Put back the boot sector's first bytes, then point it
+                //    at the new start.
+                if let Some(head) = ctx.state.copy.as_ref().and_then(|c| c.boot_head.clone()) {
+                    let ss = w.device().logical_sector_size() as u64;
+                    let mut sector = vec![0u8; ss as usize];
+                    w.read_at(new.start, &mut sector)?;
+                    sector[..head.len()].copy_from_slice(&head);
+                    w.write_at(new.start, &sector)?;
+                    w.flush()?;
+                }
                 let patched = crate::relocate::patch_start(w, new.start, new.len)?;
                 tracing::info!(?patched, "boot sector start updated");
                 if let Some(c) = ctx.state.copy.as_mut() {

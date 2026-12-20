@@ -544,13 +544,14 @@ fn move_locks_the_volume_again_when_a_write_is_refused() {
     let (base, table) = read_layout(&mut d);
     let mut q = PendingQueue::new(base.clone(), 1);
     // An overlapping move right: the first chunks written land inside the
-    // partition's old place, where the refused writes are.
+    // partition's old place, where the refused writes are (past its boot
+    // sector, which the move blanks while the volume is still locked).
     q.push(Op::Move {
         id: 2,
         new_start: 24 * MIB,
     })
     .unwrap();
-    let (r, mut after, vols) = run_refusing(&disk, &q, &table, 20 * MIB, 34 * MIB, 2);
+    let (r, mut after, vols) = run_refusing(&disk, &q, &table, 21 * MIB, 34 * MIB, 2);
     let fin = r.unwrap_or_else(|e| panic!("{e}"));
     assert_table_matches(&mut after, &fin);
     assert_kept(&disk, &after, &base, q.ops(), &fin);
@@ -560,15 +561,18 @@ fn move_locks_the_volume_again_when_a_write_is_refused() {
 
     // A volume that stays locked out gives up after a few tries, with
     // nothing written inside the old place.
-    let (r, after, vols) = run_refusing(&disk, &q, &table, 20 * MIB, 34 * MIB, 100);
+    let (r, after, vols) = run_refusing(&disk, &q, &table, 21 * MIB, 34 * MIB, 100);
     let err = r.unwrap_err().to_string();
     assert!(err.contains("Move partition 2"), "{err}");
     let offline = vols.calls.iter().filter(|c| *c == "offline 2").count();
     assert_eq!(offline, 2 + 4, "{:?}", vols.calls);
-    // The partition's data is still all at the old place.
+    // The partition's data is still all at the old place, except the
+    // boot sector's first bytes, blanked so nothing mounts it there (the
+    // journal keeps them for the resume).
     let p = base.parts.iter().find(|p| p.id == 2).unwrap();
     let (a, b) = (p.start as usize, p.end() as usize);
-    assert_eq!(&after.bytes()[a..b], &disk.bytes()[a..b]);
+    assert_eq!(&after.bytes()[a + 11..b], &disk.bytes()[a + 11..b]);
+    assert_eq!(&after.bytes()[a..a + 11], b"\0\0\0FDMOVING");
 }
 
 #[test]
