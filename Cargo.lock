@@ -1326,8 +1326,15 @@ dependencies = [
  "clap",
  "ferrodisk-core",
  "ferrodisk-fs",
+ "ferrodisk-health",
+ "ferrodisk-pt",
+ "ferrodisk-recovery",
+ "ferrodisk-tools",
  "ferrodisk-win",
  "serde_json",
+ "tempfile",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

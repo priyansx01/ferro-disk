@@ -4,7 +4,7 @@ Each phase ends with `cargo build`, `cargo clippy -- -D warnings` and `cargo tes
 
 Legend: **[x]** built and tested (tests pass on Linux, or in Windows CI where noted). **[~]** built and compiles for Windows, but not yet seen working on real Windows. **[ ]** not started.
 
-**Current phase:** Phase 8 partly built (space, duplicates, junk cleaner); see notes under each phase.
+**Current phase:** all ten phases have a PR. Build, clippy and tests pass on Linux and Windows. The VHDX job passes except the Windows move test, which can freeze the CI machine (P3-19, cause not found). Phases 0-2 are built and tested; 3-9 are partly built, because of that freeze, the read-only window and checks that need a real PC or a Hyper-V VM. See notes under each phase, and the "Not met" exit criteria.
 
 ## Phase 0: workspace, safety guard, VHDX harness
 - [x] Pre-mortem written and added to FAILURE-MODES.md (P0-1 to P0-13)
@@ -127,7 +127,10 @@ Notes:
 - Exit: every tool has a VHDX test; unsupported cases listed in UI and guide. **Not met**: the VHDX test covers the space walk, duplicates and junk cleaner, but the tools aren't in the window yet; the unsupported cases are listed in the user guide.
 
 ## Phase 9: polish and release
-- [ ] CLI parity, logs and exportable reports
-- [ ] Dark and light themes, strings table
-- [ ] MSI via cargo-wix, code signing, user guide
-- Exit: CLI parity test passes; signed MSI installs and uninstalls on Windows 10 and 11
+- [x] Pre-mortem added to FAILURE-MODES.md (P9-1 to P9-4)
+- [x] Command line: `list`, `plan` (simulate, `--apply` through the guard and journal), `scan`, `deleted`, `surface`, `bench`, `space`, `dupes`, and `--log FILE` on every command; tested on images and folders
+- [ ] Commands for this PC's disks beyond `list` (health, clone, PreOS jobs)
+- [x] User guide with what works, where it was checked, and what isn't supported (docs/USER-GUIDE.md)
+- [~] Release, MSI (cargo-wix) and code-signing steps written down (docs/RELEASE.md); not run
+- [ ] Dark and light themes, strings table in the window
+- Exit: CLI parity test passes; signed MSI installs and uninstalls on Windows 10 and 11. **Not met**: the window is still read-only, so there is nothing for the command line to match yet, and no MSI has been built or signed.
