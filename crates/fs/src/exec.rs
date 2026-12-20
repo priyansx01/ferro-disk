@@ -499,7 +499,11 @@ fn step<D: BlockWrite, V: Volumes, S: Store>(
             wipe(w, 0, len, *method, progress)?;
             vols.rescan()?;
         }
-        Op::SetHidden { .. } | Op::SetActive { .. } | Op::SetType { .. } | Op::SetLogical { .. } => {
+        Op::SetHidden { .. }
+        | Op::SetActive { .. }
+        | Op::SetType { .. }
+        | Op::SetLogical { .. }
+        | Op::Restore { .. } => {
             write_table(w, &table()?)?;
             vols.rescan()?;
         }

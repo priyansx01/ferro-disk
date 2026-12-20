@@ -166,3 +166,18 @@ Design note: health checks only read. SMART comes from the drive's own data (NVM
 | P6-5 | A health check or benchmark writes to the disk | Health, surface test and benchmark only read (they never take a write token) | `bench_reads_and_reports_positive_speeds` | 6 | tested |
 | P6-6 | Secure erase wipes the wrong drive or bricks it mid-erase | Not offered yet; it needs ATA Security / NVMe Sanitize support on real hardware and a frozen-state check. The existing wipe (Phase 2) covers partitions | — | 6 | planned |
 
+## Phase 7 pre-mortem (recovery)
+
+Design note: scanning only reads. A found partition goes back through the planner, queue and guard as a table entry at exactly its old place, without clearing or formatting anything. Recovered files go to a different disk.
+
+| # | Failure | Guard | Test | Phase | Status |
+| --- | --- | --- | --- | --- | --- |
+| P7-1 | A lost partition at an old, unaligned place is missed | The deep scan looks at every sector (read in large chunks); the quick scan at MiB boundaries and sector 63 | `deep_scan_finds_a_partition_with_no_table_entry` | 7 | tested |
+| P7-2 | A partition whose first sector was overwritten can't be found | NTFS keeps a backup boot sector at its end; the scan opens the MFT through that copy before reporting the start | `found_from_the_backup_when_the_first_sector_is_wiped` | 7 | tested |
+| P7-3 | Restoring a partition clears or formats it, destroying what was being saved | `Restore` writes only the table entry, at the exact old place (unaligned allowed); the executor never formats or clears it | `restoring_puts_the_entry_back_and_leaves_the_data` | 7 | tested |
+| P7-4 | Recovered files are written onto the disk being recovered, overwriting what is still to be found | A destination on the same disk (or an unknown one) is refused | `destination_must_be_another_disk` | 7 | tested |
+| P7-5 | A deleted file is listed but its data is wrong | Data is read from the deleted record's own data runs; the list says when its clusters may have been reused (planned: check them against `$Bitmap`) | `a_deleted_file_is_listed_and_its_data_comes_back` | 7 | tested |
+| P7-6 | A scan sits at 99% for hours (L15) | Time limit with partial results, marked partial | `stops_at_the_time_limit_with_what_it_has` | 7 | tested |
+| P7-7 | Carving makes up files from fragments | Only whole files from header to end marker within a size limit are carved; fragmented files aren't | `finds_each_kind_on_cluster_boundaries` | 7 | tested |
+| P7-8 | A partition found only from its backup is restored with a broken first sector | Planned: copy the backup boot sector to the start as part of the restore. Until then the scan says the first sector is damaged | — | 7 | planned |
+

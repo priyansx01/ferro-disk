@@ -1,12 +1,21 @@
 [package]
 name = "ferrodisk-recovery"
-description = "Ferrodisk lost-partition and deleted-file recovery"
+description = "Ferrodisk lost-partition scan, deleted-file recovery, signature carving"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+ferrodisk-core.workspace = true
+ferrodisk-fs.workspace = true
+ferrodisk-clone = { path = "../clone" }
+ntfs.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+ferrodisk-pt.workspace = true
 
 [lints]
 workspace = true

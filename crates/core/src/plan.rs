@@ -651,6 +651,14 @@ pub enum Op {
     ConvertStyle {
         to: Style,
     },
+    /// Put back a partition table entry for a lost partition the recovery
+    /// scan found, at exactly its old place (which may be unaligned). Its
+    /// data is left as it is.
+    Restore {
+        start: u64,
+        len: u64,
+        fs: FsType,
+    },
 }
 
 impl Op {
@@ -680,6 +688,12 @@ impl Op {
             Op::SetLogical { id, logical: true } => format!("Make partition {id} logical"),
             Op::SetLogical { id, logical: false } => format!("Make partition {id} primary"),
             Op::ConvertStyle { to } => format!("Convert the disk to {to:?}"),
+            Op::Restore { start, len, fs } => format!(
+                "Restore a lost {} {} partition at {}",
+                Bytes(*len),
+                fs.name(),
+                Bytes(*start)
+            ),
         }
     }
 
@@ -962,6 +976,52 @@ pub fn simulate(l: &Layout, op: &Op) -> Result<Layout, PlanError> {
             n.part_mut(*id)?.logical = *logical;
         }
         Op::ConvertStyle { to } => convert_style(l, &mut n, *to)?,
+        Op::Restore { start, len, fs } => {
+            if l.style == Style::None {
+                return Err(PlanError::NotInitialised);
+            }
+            let sector = l.sector as u64;
+            if !start.is_multiple_of(sector) || !len.is_multiple_of(sector) || *len == 0 {
+                return Err(PlanError::NotAligned { what: "the start" });
+            }
+            let (first, last) = l.usable();
+            let limit = if l.style == Style::Gpt {
+                last.max(l.size - 33 * sector)
+            } else {
+                l.size
+            };
+            if *start < first.min(34 * sector) || start + len > limit {
+                return Err(PlanError::OutOfRange {
+                    start: Bytes(first),
+                    end: Bytes(last),
+                });
+            }
+            let id = n.next_id;
+            n.next_id += 1;
+            n.parts.push(PlanPart {
+                id,
+                start: *start,
+                len: *len,
+                ptype: PartType::data(l.style, *fs),
+                uid: String::new(),
+                name: if l.style == Style::Gpt {
+                    "Basic data partition".into()
+                } else {
+                    String::new()
+                },
+                fs: *fs,
+                label: String::new(),
+                letter: None,
+                hidden: false,
+                active: false,
+                logical: false,
+                used: None,
+                protected: None,
+                fs_locked: None,
+                // Accepted where it is, aligned or not.
+                orig: Some((*start, *len)),
+            });
+        }
     }
     validate(&n)?;
     Ok(n)
